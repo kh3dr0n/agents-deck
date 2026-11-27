@@ -965,6 +965,7 @@ func pair(args []string) error {
 	out, _ := json.MarshalIndent(map[string]string{"url": res.URL, "ca": res.CA, "code": res.Code}, "", "  ")
 	fmt.Printf("pairing code for %s (%s), valid 2 minutes, single use:\n%s\n", name, *scope, out)
 	fmt.Println("the device makes its own key and sends a certificate request with this code to POST /v1/pair")
+	fmt.Printf("or, from a phone's browser on this network: open %s/ and type the code\n", res.URL)
 	return nil
 }
 

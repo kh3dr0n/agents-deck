@@ -5,6 +5,7 @@ One Go daemon (`agentctl serve`) owns all agent state. Clients:
 | client | transport | auth |
 |---|---|---|
 | desk panel (Flutter, 720×720), later a phone app | HTTPS on the network, `:7341`, **TLS 1.3 only** | a **client certificate per device**, signed by the deck's CA; scope view, act or admin |
+| a phone's browser (this fork) | HTTPS on the network, `:7341`, TLS 1.3 | a token in a Secure, HttpOnly, SameSite=Strict cookie, from the one-time code of `agentctl pair` ([below](#browsers-on-the-network-this-fork)); scope view, act or admin |
 | web UI (served by the daemon) | HTTP on `127.0.0.1:7340` only | HttpOnly SameSite=Strict cookie set by a one-time login URL from `agentctl web` |
 | menu bar app, Claude Code hooks, `agentctl` CLI | unix socket `~/.local/share/agents-terminal/agentd.sock` (0600); on Windows `%LOCALAPPDATA%\agents-deck\agentd.sock` (Windows 10 1803 and later have unix sockets) | filesystem permissions: your user (on Windows, the folder under your profile is private to you) |
 | MCP clients (an orchestrating agent such as Claude Code), [mcp.md](mcp.md) | `POST /mcp` on `127.0.0.1:7340` (Streamable HTTP), or `agentctl mcp` (stdio) through the unix socket (`POST /local/mcp`) | an **MCP token** (`Authorization: Bearer adk_…`) on both: made in Settings, MCP, kept only as a SHA-256 hash; scope view, act or admin |
@@ -427,6 +428,17 @@ image's SHA-256 from the offer before it restarts into it, and goes back to its 
 one doesn't reach the deck. A board on USB is updated over the cable instead. Until the Settings page
 has a button for it, `agentctl link update <board> --image FILE --board B --version V` starts one with an
 image file from the Mac (`POST /local/link/firmware` on the unix socket, audited as `firmware <board>`).
+
+**Browsers on the network (this fork).** A browser can't present a certificate it made itself, so a
+phone's browser pairs with the same one-time code instead: `POST /v1/pair/browser {"code"}` (no client
+certificate; `Origin` must be the page's own) answers `{"name", "scope"}` and sets the cookie
+`adeck_browser=<name>:<token>` (`Secure`, `HttpOnly`, `SameSite=Strict`, one year). The device is of kind
+`browser`; only the token's SHA-256 is kept in `devices.json`. With the cookie and no certificate, a
+request is that device: the same scope check, audit log and revocation; writes need `Origin:
+https://<host>`; `/v1/link`, `/v1/firmware/`, `/node/v1/` and `/admin/v1` are refused. The listener also
+serves the phone page (`/`, `phone.*`, `deck-core.js`, `pets.js`, `pet-poses.js`, `settings.css`,
+`fonts/`) to anyone: those files hold no data. This is weaker than a device certificate (a copied cookie
+works until revoked), which is why upstream doesn't do it.
 
 **Pairing.** Two ways:
 
