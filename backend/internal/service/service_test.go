@@ -369,8 +369,12 @@ func TestBrew(t *testing.T) {
 		t.Errorf("ran %v", ran)
 	}
 	os.MkdirAll(filepath.Join(home, "Library", "LaunchAgents"), 0o755)
-	os.WriteFile(filepath.Join(home, "Library", "LaunchAgents", "homebrew.mxcl.agents-deck.plist"), nil, 0o644)
-	if r := b.Registration(); !r.Registered || r.Kind != "brew services" {
-		t.Errorf("registration %+v", r)
+	for _, name := range []string{"homebrew.mxcl.agents-deck.plist", "sh.brew.agents-deck.plist"} { // older and newer Homebrew
+		p := filepath.Join(home, "Library", "LaunchAgents", name)
+		os.WriteFile(p, nil, 0o644)
+		if r := b.Registration(); !r.Registered || r.Kind != "brew services" || r.Where != p {
+			t.Errorf("%s: registration %+v", name, r)
+		}
+		os.Remove(p)
 	}
 }

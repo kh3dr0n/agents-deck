@@ -12,7 +12,7 @@ import (
 const BrewFormula = "agents-deck"
 
 // Brew runs the service with `brew services` (a LaunchAgent that Homebrew
-// writes, homebrew.mxcl.agents-deck): used when this agentctl was installed
+// writes, sh.brew.agents-deck): used when this agentctl was installed
 // by Homebrew, so the deck never has two LaunchAgents of its own.
 type Brew struct {
 	Brew string // the brew command (BrewFor)
@@ -35,8 +35,17 @@ func BrewFor(exe string) string {
 	return brew
 }
 
+// plist is the LaunchAgent brew services wrote: sh.brew.<formula> from
+// Homebrew 5 on, homebrew.mxcl.<formula> before.
 func (b *Brew) plist() string {
-	return filepath.Join(b.Home, "Library", "LaunchAgents", "homebrew.mxcl."+BrewFormula+".plist")
+	dir := filepath.Join(b.Home, "Library", "LaunchAgents")
+	for _, label := range []string{"sh.brew.", "homebrew.mxcl."} {
+		p := filepath.Join(dir, label+BrewFormula+".plist")
+		if _, err := os.Stat(p); err == nil {
+			return p
+		}
+	}
+	return filepath.Join(dir, "sh.brew."+BrewFormula+".plist")
 }
 
 func (b *Brew) services(out io.Writer, verb string) error {
