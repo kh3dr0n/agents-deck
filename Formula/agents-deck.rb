@@ -1,8 +1,8 @@
 class AgentsDeck < Formula
   desc "Watch and answer your Claude Code and Codex agents from your phone"
   homepage "https://github.com/kh3dr0n/agents-deck"
-  url "https://github.com/kh3dr0n/agents-deck/archive/refs/tags/v0.6.0.tar.gz"
-  sha256 "63e60d980c60618a4521f1660dd93b056a08a6dc93fd8e083d4ed99352ea6365"
+  url "https://github.com/kh3dr0n/agents-deck/archive/refs/tags/v0.6.1.tar.gz"
+  sha256 "5be9c8745d5e3eab6bae0d92914deca4c2ee64ed4f270f6090fafb94966d6138"
   head "https://github.com/kh3dr0n/agents-deck.git", branch: "main"
 
   depends_on "go" => :build
