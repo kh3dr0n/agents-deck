@@ -57,6 +57,9 @@ func wireAdmin(a *admin.Admin, srv *server.Server, network, demo bool) {
 		}
 		return srv.DeviceURL, srv.CA.Fingerprint()
 	}
+	if network {
+		a.PairPage = srv.PhonePage
+	}
 	if st, ok := srv.Ctl.(admin.Starter); ok {
 		a.Starter = st // Home starts agents in a project
 	}

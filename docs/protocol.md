@@ -40,7 +40,7 @@ mutating request whose `Origin` is not that host.
 | POST | `/v1/hats` | `{"folder": "/Users/sam/dev/app", "shape", "color"}` or `{"folder", "auto": true}` | `204` — the same, by folder |
 | POST | `/v1/live/{session}/add` | `{"slot": 9}` (optional) | `204` — puts that session on the deck, watched (`external: true`, `tool: "claude"`): status, context, cost and subagents from its transcript; answer, interrupt and resume return an error; dismiss takes it off the deck. It stays added: it comes back whenever it runs |
 | POST | `/v1/restore` | `{"ids": ["k3f9a2"]}` (optional) | `200` `{"results": [{"id", "title", "action": "resumed\|relaunched\|removed\|failed", "error"}]}`: brings back the listed agents with `lost: true`, or every one when `ids` is missing or empty: Claude agents on their own conversation, other tools fresh in their folder, each in its old slot. A listed id that isn't lost comes back `failed` with the reason |
-| POST | `/v1/stash` | `{"all": true}`, `{"ids": ["k3f9a2", …]}` or `{"ids": []}` | `204`: the magic trick ([features](features.md#magic-trick)), from its receiver: take the agents the giver shows (`all`, at most 16) or these, or give them back (`[]`; this computer may give them back too). While taken, the giver leaves them out of its state; every other screen is unchanged. Given back by itself 30 s after the receiver goes quiet (it repeats itself every 5 s). `409` when the trick is off, `403` from a device that isn't its receiver |
+| POST | `/v1/stash` | `{"all": true}`, `{"ids": ["k3f9a2", …]}` or `{"ids": []}` | `204`: the magic trick, from its receiver: take the agents the giver shows (`all`, at most 16) or these, or give them back (`[]`; this computer may give them back too). While taken, the giver leaves them out of its state; every other screen is unchanged. Given back by itself 30 s after the receiver goes quiet (it repeats itself every 5 s). `409` when the trick is off, `403` from a device that isn't its receiver |
 | POST | `/v1/magic/view` | `{"ids": ["k3f9a2", …]}` | `204`: from the magic trick's giver, the agents it shows now, in order (at most 16): what the next take takes. From anyone else it is ignored |
 | POST | `/v1/order` | `{"ids": ["k3f9a2", "h0m3l4", …]}` | `204` — compacts: puts those agents in slots 0..n-1 in that order (others keep their order after them) |
 | POST | `/v1/agents/{id}/resume` | – | `204` — restarts an exited Claude agent (`resumable: true`) on its previous conversation, same slot |
@@ -48,7 +48,6 @@ mutating request whose `Origin` is not that host.
 | GET | `/v1/accounts` | – | `200` `{"accounts": [{"name": "work", "color": "yellow", "default": true}]}` — the Claude accounts agents can run in (`config.json` `"accounts"`); empty while only one is set up |
 | GET | `/v1/machines` | – | `200` `{"machines": [{"name": "attic", "reachable": true, "rttMs": 38, "version": "0.6.0", "waiting": 0}]}`: the other machines of a multi-node workspace ([Machines](#machines-multi-node)); one that can't be reached has `"reachable": false` and `"awaySince"` (and `"oneWay": true` when it reaches this machine but this machine can't reach it), and screens call it "out of reach". `waiting` is how many calls wait in this machine's outbox for it. Empty without a workspace. `/v1/events` sends `event: machines` with the same body when one changes |
 | POST | `/v1/agents/{id}/handoff` | `{"account": "personal"}` | `200` `{"id": "k3f9a2"}` — continues a Claude session in another account, for when one runs out of usage: its transcript is copied into that account's folder and Claude resumes it there. An agent the deck started stops and comes back in the same slot (same `id`); a watched session keeps running in its own terminal and the copy starts as a new agent (its `id`) |
-| GET | `/v1/firmware/{board}/{version}` | – | `200` the app image (`application/octet-stream`, `ETag` and `X-Firmware-SHA256` its SHA-256); `206` for a `Range` request. **Network listener only, Deck Link boards only**: the board's certificate must belong to a board whose type runs that board's firmware (`403` otherwise), `503` while the service has no firmware catalog, `404` for a version it doesn't have. Every request is audited. A board fetches it after the deck's `FirmwareOffer` ([link/protocol.md](link/protocol.md#firmware-updates-over-wi-fi)); it is board management, not a command, so it has no Deck Link command of its own |
 
 Errors are `{"error": "message"}` with a 4xx/5xx status.
 
@@ -482,12 +481,7 @@ The admin package checks this table against its own routes (`TestDocsListEveryCa
 ## Demo mode
 
 `agentctl serve --demo` serves a fixed, animated fleet (the agents in `fixtures/state.json`
-with statuses cycling) on both listeners, so the panel and web UI can be developed without
-running real agents. `answer` / `focus` / `interrupt` are accepted and change the demo state.
-The management API pretends too: made-up boards, USB ports, a release and a flasher in a folder of
-its own, so Settings can be tried without touching a serial port, `config.json` or the network.
-Bluetooth pretends as well: boards appear one by one while it looks, adding one walks through the
-passkey step, and one weak board fails; `AGENTS_DECK_DEMO_BLUETOOTH=off`, `unauthorized` or `none`
-shows Bluetooth unavailable instead.
-The browser pictures in `docs/images` are taken from the demo by `node docs/tools/web-shots.mjs`, in
-a data folder of its own with the network listener off ([devices.md](devices.md#pictures)).
+with statuses cycling) on both listeners, so the web dashboard and the phone page can be developed
+without running real agents. `answer` / `focus` / `interrupt` are accepted and change the demo state.
+The management API pretends too: its own folder for settings and two made-up paired devices, so
+Settings can be tried without touching `config.json` or the network.

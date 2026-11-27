@@ -458,4 +458,3 @@ func scheduleText(g cpuguard.Setting) string {
 	_ = tw.Flush()
 	return b.String()
 }
-

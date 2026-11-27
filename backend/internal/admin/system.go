@@ -15,7 +15,7 @@ import (
 	"github.com/brushknight/agents-deck/backend/internal/cpuguard"
 	"github.com/brushknight/agents-deck/backend/internal/devices"
 	"github.com/brushknight/agents-deck/backend/internal/pets"
-	"github.com/brushknight/agents-deck/backend/internal/server"
+	"github.com/brushknight/agents-deck/backend/internal/qrtext"
 )
 
 // System is GET /admin/v1/system: the service at a glance.
@@ -403,7 +403,7 @@ func (a *Admin) restart(w http.ResponseWriter, r *http.Request) {
 	}
 	log.Printf("restart asked from Settings")
 	a.later(func() error { return a.Login.Install(io.Discard) })
-	writeJSON(w, http.StatusAccepted, map[string]string{"message": "The service restarts now. Agents keep running; boards reconnect in a few seconds."})
+	writeJSON(w, http.StatusAccepted, map[string]string{"message": "The service restarts now. Agents keep running; phones reconnect in a few seconds."})
 }
 
 // ---- the agentctl command for terminals ------------------------------------------
@@ -530,11 +530,20 @@ func (a *Admin) pair(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusConflict, "devices can't connect over the network: turn on Let paired devices connect over the network, then restart the service")
 		return
 	}
-	code := server.RandomToken()[:20]
+	code := devices.NewShortCode()
 	if err := a.Devices.NewPairingCode(b.Name, sc, code); err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"name": b.Name, "scope": string(sc), "code": code, "url": url, "ca": ca,
-		"expires": time.Now().Add(devices.PairingCodeTTL).UTC().Format(time.RFC3339)})
+	shown := code[:4] + "-" + code[4:]
+	res := map[string]string{"name": b.Name, "scope": string(sc), "code": shown, "url": url, "ca": ca,
+		"expires": time.Now().Add(devices.PairingCodeTTL).UTC().Format(time.RFC3339)}
+	if a.PairPage != nil {
+		// The phone page with the code in it, and its QR code to scan.
+		res["page"] = a.PairPage() + "#code=" + shown
+		if svg, err := qrtext.SVG(res["page"]); err == nil {
+			res["qr"] = svg
+		}
+	}
+	writeJSON(w, http.StatusOK, res)
 }

@@ -1,50 +1,36 @@
-# Phone app (design note, not built yet)
+# The phone
 
-A small phone app, built from the same Flutter package as the desk panel and the menu bar app,
-paired with the deck like any other network device (see [protocol.md](protocol.md#devices-and-security)).
-Until it exists, the dashboard is on the Mac only (`127.0.0.1`).
-
-**In this fork:** a phone's browser can show the deck today, without the app. Run `agentctl pair phone`
-on the Mac, open `https://<your-mac>.local:7341/` on the phone (accept the certificate warning once, or
-install the deck's `ca.pem` as a user CA), and type the code. The page shows what the boards show: the
-tiles, "Needs you", and an agent's card where you answer it. See [Browsers on the network](protocol.md#browsers-on-the-network-this-fork).
-
-## The chicken-and-egg problem
-
-The phone has to trust the deck, and the deck has to trust the phone, before either has talked to
-the other. Baking a certificate into the app doesn't solve it: every install of the app would carry the
-same certificate and key, anyone can pull them out of the app package, and so they would prove only
-that someone has the app, not that it's *your* phone. A shared secret in a published app is not a
-secret.
-
-What the app can carry is *code*, not identity. The identity is made on the phone, and the trust is
-carried by something you can see: a QR code on the Mac's screen.
+A phone's browser shows the deck: the network listener (`:7341`, TLS 1.3) serves the phone page
+(`backend/internal/web/static/phone.*`) and the `/v1` API to paired phones.
 
 ## Pairing
 
-1. On the Mac: `agentctl pair phone --qr` shows a QR code with three things: the listener's address,
-   the deck's CA fingerprint, and a one-time pairing code (2 minutes, single use).
-2. The app scans it and generates its own key pair in the phone's secure hardware (Secure Enclave on
-   iOS, StrongBox/Keystore on Android), marked non-exportable.
-3. It connects to the address, checks that the server's certificate chains to a CA with exactly the
-   scanned fingerprint (so a look-alike server on the Wi-Fi is refused), and sends
-   `POST /v1/pair {"code", "csr"}`.
-4. The deck checks the code, signs the request and records the phone in `devices.json` with its scope.
-   From then on the phone connects with that certificate, like the panel.
+1. `agentctl pair phone` (or Settings, Network, Pair a phone) makes a one-time code: 8 characters
+   from letters and digits that can't be mistaken for each other, shown as `XXXX-XXXX`, valid for 2
+   minutes. It prints a QR code of `https://<the Mac's first LAN address>:7341/#code=XXXX-XXXX`; phones
+   often can't resolve `.local` names, so the link uses the address.
+2. The page reads the code from the link (and drops it from the address bar), or you type it, and
+   sends `POST /v1/pair/browser {"code"}`. The answer sets the cookie `adeck_browser=<name>:<token>`
+   (`Secure`, `HttpOnly`, `SameSite=Strict`, one year).
+3. The deck records a device of kind `browser` with the token's SHA-256, never the token. Pairing the
+   same name again replaces the token, so the old cookie stops working.
 
-The QR code is the out-of-band channel: whoever can see your Mac's screen within those two minutes can
-pair. The phone's private key never leaves its secure hardware, so a stolen backup or a copied app
-can't impersonate it, and `agentctl devices revoke phone` cuts it off.
+Ten wrong codes in a row cancel every code waiting, so an 8-character code can't be guessed in its
+2 minutes. Details: [protocol.md, Browsers on the network](protocol.md#devices-and-security).
 
-## What signing the app adds
+## What the phone may do
 
-Code-signing (App Store, TestFlight, Play) proves the app wasn't tampered with. It can be checked by
-the deck too (Apple App Attest, Play Integrity), which would let the deck refuse look-alike apps. That
-is a later, optional layer on top of pairing, not a replacement for it.
+A phone gets scope `act` by default: it sees the deck and answers, prompts, focuses and interrupts
+agents. `agentctl devices scope phone view` makes it look-only; `admin` adds stopping and resuming.
+Writes must come from the page itself (`Origin`). It never reaches `/admin/v1` or `/node/v1`.
 
-## Later
+## The certificate warning
 
-- Reaching the deck away from home: over a VPN (Tailscale or WireGuard) to the same listener, never
-  by opening `:7341` to the internet.
-- `agentctl pair` already implements the server side (`POST /v1/pair` with a CSR); the `--qr` flag and
-  the app are what's missing.
+The deck signs its own server certificate with its own CA (`ca.pem` in the data folder), so a
+browser warns once. Accept it, or install `ca.pem` on the phone as a user CA: Chromium-based browsers
+then trust it; Firefox needs its "use third-party CA certificates" setting. The certificate covers
+the Mac's `.local` name and its LAN addresses, and is made again when they change.
+
+## Away from home
+
+Use a VPN to the same listener (Tailscale or WireGuard). Never open `:7341` to the internet.

@@ -112,10 +112,10 @@ func (s *Server) pairBrowser(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"name": name, "scope": string(scope)})
 }
 
-// phonePage is the phone page's address for a phone on this network: the
+// PhonePage is the phone page's address for a phone on this network: the
 // first LAN address (phones often can't resolve .local names), else the
 // listener's own URL.
-func (s *Server) phonePage() string {
+func (s *Server) PhonePage() string {
 	for _, h := range s.DeviceHosts {
 		if !strings.HasSuffix(h, ".local") && h != "" {
 			if strings.Contains(h, ":") {

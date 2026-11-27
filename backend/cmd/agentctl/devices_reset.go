@@ -127,7 +127,6 @@ func devicesReset(args []string) error {
 	fmt.Printf(`This starts the deck's certificates over:
   - the deck makes a new certificate authority (its key goes in the %s)
   - phones and panels paired over the network must pair again
-  - boards on Wi-Fi get a new certificate the next time they're plugged in by USB
 The old files are kept in %s.
 `, ks.Where(), filepath.Join(f.Data, "backups"))
 	if !*yes {

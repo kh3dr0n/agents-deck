@@ -93,8 +93,6 @@ The web dashboard, the menu bar app, the desk panel and the boards need no chang
   changes.
 - `docs/protocol.md`: add the name to the `app` field.
 - `README.md`: a row in the harness table.
-- `docs/features.md`: a section under "Agents in other harnesses": what shows up, where its state comes
-  from, anything to set up in the harness, which calls the daemon makes, and the `config.json` switch.
 
 ## Testing
 

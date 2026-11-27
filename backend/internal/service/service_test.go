@@ -3,6 +3,7 @@ package service
 import (
 	"bytes"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -339,5 +340,37 @@ func TestSystemdNixOSAndLinger(t *testing.T) {
 	}
 	if on, known := (&Systemd{}).Linger(); on || known {
 		t.Error("no user: unknown")
+	}
+}
+
+func TestBrew(t *testing.T) {
+	prefix := t.TempDir()
+	os.MkdirAll(filepath.Join(prefix, "bin"), 0o755)
+	os.WriteFile(filepath.Join(prefix, "bin", "brew"), []byte("#!/bin/sh\n"), 0o755)
+	exe := filepath.Join(prefix, "Cellar", "agents-deck", "0.6.0", "bin", "agentctl")
+	if got := BrewFor(exe); got != filepath.Join(prefix, "bin", "brew") {
+		t.Fatalf("BrewFor: %q", got)
+	}
+	if BrewFor("/usr/local/bin/agentctl") != "" {
+		t.Error("not Homebrew's")
+	}
+	home := t.TempDir()
+	var ran []string
+	b := &Brew{Brew: "brew", Home: home, Run: func(name string, args ...string) ([]byte, error) {
+		ran = append(ran, name+" "+strings.Join(args, " "))
+		return []byte("ok\n"), nil
+	}}
+	if b.Registration().Registered {
+		t.Error("registered without a plist")
+	}
+	_ = b.Install(io.Discard)
+	_ = b.Uninstall(io.Discard)
+	if strings.Join(ran, "|") != "brew services restart agents-deck|brew services stop agents-deck" {
+		t.Errorf("ran %v", ran)
+	}
+	os.MkdirAll(filepath.Join(home, "Library", "LaunchAgents"), 0o755)
+	os.WriteFile(filepath.Join(home, "Library", "LaunchAgents", "homebrew.mxcl.agents-deck.plist"), nil, 0o644)
+	if r := b.Registration(); !r.Registered || r.Kind != "brew services" {
+		t.Errorf("registration %+v", r)
 	}
 }

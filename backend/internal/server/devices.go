@@ -280,7 +280,7 @@ func (s *Server) localDevices(mux *http.ServeMux) {
 		}
 		shown := code[:4] + "-" + code[4:]
 		writeJSON(w, http.StatusOK, map[string]string{"code": shown, "url": s.DeviceURL, "ca": s.CA.Fingerprint(),
-			"page":    s.phonePage() + "#code=" + shown,
+			"page":    s.PhonePage() + "#code=" + shown,
 			"expires": time.Now().Add(devices.PairingCodeTTL).UTC().Format(time.RFC3339)})
 	})
 	// A key and certificate made here, for a device you set up over SSH.

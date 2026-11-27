@@ -13,7 +13,7 @@ import (
 	"github.com/brushknight/agents-deck/backend/internal/model"
 )
 
-// The magic trick (docs/features.md): switched on in the deck's settings
+// The magic trick: switched on in the deck's settings
 // (devices.Magic), a knock on the receiver takes the agents the giver shows,
 // and the next knock gives them back. While they are taken the giver leaves
 // them out, so their places on it go empty; every other screen, the

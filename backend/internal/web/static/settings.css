@@ -1319,3 +1319,7 @@ svg.pet.prdy { animation: pglow 1.6s ease-in-out infinite; }
 .tile.uout { border: 1px dashed var(--orange); --body: var(--dim); }
 .tile.uout .tm { color: var(--orange2); }
 .tile.uout .spr { opacity: 0.55; }
+
+/* the pairing QR code (Network, Pair a phone) */
+.pairqr { width: 220px; max-width: 100%; margin: 10px 0; background: #fff; padding: 0; line-height: 0; }
+.pairqr svg { width: 100%; height: auto; display: block; }

@@ -40,6 +40,9 @@ type Admin struct {
 	// PairInfo is where a new device connects: the network listener's URL
 	// and the CA fingerprint ("" when the listener is off).
 	PairInfo func() (url, ca string)
+	// PairPage is the phone page's address on this network (a LAN address,
+	// https://192.0.2.10:7341/); nil: no network listener.
+	PairPage func() string
 
 	// UsageEverySession puts the deck's status line in every Claude
 	// account's settings.json, or takes it out (nil: not available here).
@@ -47,9 +50,6 @@ type Admin struct {
 	// MagicChanged tells the screens the magic trick's settings changed.
 	MagicChanged func()
 	Login        service.Manager // start at login; nil where there is none
-	// Tray: the Linux tray app's autostart entry, switched with Start when I
-	// log in (nil elsewhere).
-	Tray *TrayAutostart
 	// CPU: how much CPU the service and its helpers use (proc.CPUMeter).
 	// nil: 404.
 	CPU func() proc.CPUReport

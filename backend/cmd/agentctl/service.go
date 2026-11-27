@@ -30,6 +30,10 @@ func serviceManager() (service.Manager, string, error) {
 		return nil, "", err
 	}
 	home, _ := os.UserHomeDir()
+	if brew := service.BrewFor(exe); brew != "" {
+		// Installed by Homebrew: brew services runs it (homebrew.mxcl.agents-deck).
+		return &service.Brew{Brew: brew, Home: home, Run: service.Exec}, exe, nil
+	}
 	return service.New(service.Config{Exe: exe, Home: home, Data: paths.Data(), Log: paths.Log(), PIDFile: paths.PID(), Exit: stopServe}), exe, nil
 }
 
@@ -170,6 +174,7 @@ func serviceLog(file string) error {
 	if file == "" {
 		return nil
 	}
+	_ = os.MkdirAll(filepath.Dir(file), 0o700) // brew services: the data folder may not be there yet
 	f, err := os.OpenFile(file, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 	if err != nil {
 		return err

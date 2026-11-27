@@ -38,6 +38,7 @@ import (
 	"github.com/brushknight/agents-deck/backend/internal/pets"
 	"github.com/brushknight/agents-deck/backend/internal/pki"
 	"github.com/brushknight/agents-deck/backend/internal/proc"
+	"github.com/brushknight/agents-deck/backend/internal/qrtext"
 	"github.com/brushknight/agents-deck/backend/internal/queue"
 	"github.com/brushknight/agents-deck/backend/internal/server"
 	"github.com/brushknight/agents-deck/backend/internal/service"
@@ -916,7 +917,13 @@ func pair(args []string) error {
 	page, _, _ := strings.Cut(res.Page, "#")
 	fmt.Printf("pairing code for %s (%s), valid 2 minutes, single use:\n\n    %s\n\n", name, *scope, res.Code)
 	if res.Page != "" {
-		fmt.Printf("on the phone, open this link (the code is in it):\n    %s\nor open %s and type the code.\n\n", res.Page, page)
+		if q, err := qrtext.Terminal(res.Page, isTerminal()); err == nil {
+			fmt.Println("scan it with the phone's camera:")
+			fmt.Println()
+			fmt.Print(q)
+			fmt.Println()
+		}
+		fmt.Printf("or open this link on the phone (the code is in it):\n    %s\nor open %s and type the code.\n\n", res.Page, page)
 	}
 	fmt.Printf("a panel or app that makes its own key: POST /v1/pair to %s (CA %s)\n", res.URL, res.CA)
 	return nil

@@ -1,49 +1,35 @@
 # Notes for coding agents
 
-agents deck shows coding agents (Claude Code, Codex) running on a Mac on a 4×4 deck: in the browser, in
-the menu bar, on a desk panel, and on small boards over USB serial.
+agents deck, phone edition: a fork of brushknight/agents-deck that shows coding agents (Claude Code,
+Codex) running on a Mac in a web dashboard and in a phone's browser. No boards, no desktop apps.
 
 ## Layout
 
 | path | what |
 |---|---|
-| `backend/` | `agentctl`, the Go daemon and CLI. Go standard library plus `google.golang.org/protobuf`; keep it that way. |
-| `backend/internal/server` | the `/v1` API on three listeners; device certificates and scopes (`devices.go`) |
-| `backend/internal/link` | Deck Link, the serial protocol for boards |
-| `proto/agentsdeck/link/v1` | `link.proto` and `link.options`: the Deck Link contract |
-| `clients/flutter/agents_ui` | the deck UI as a Flutter package (desk panel, menu bar app) |
-| `clients/macos` | the menu bar app: `macos/` (Swift shell), and `linux/` (the Linux tray app, a GTK shell) |
-| `firmware/deck-link` | the C firmware kit for Deck Link boards, with examples |
-| `firmware/devices` | firmware for specific devices |
-| `docs/` | `protocol.md` (the API and security), `link/` (Deck Link), `features.md`, `harnesses.md` (adding a harness) |
+| `backend/` | `agentctl`, the Go daemon and CLI. Go standard library plus `rsc.io/qr`; keep it that way. |
+| `backend/internal/server` | the `/v1` API on three listeners; device certificates, browser pairing and scopes (`devices.go`, `browser.go`) |
+| `backend/internal/web/static` | the dashboard (`settings.*`) and the phone page (`phone.*`), plain ES modules, embedded |
+| `backend/internal/admin` | the management API, `/admin/v1` (Settings and the CLI) |
+| `backend/internal/service` | starting the service at login: `brew services`, launchd, systemd |
+| `Formula/agents-deck.rb` | the Homebrew formula |
+| `docs/` | `protocol.md` (the API and security), `phone.md`, `mcp.md`, `harnesses.md` (adding a harness) |
 
 ## Before you open a PR
 
-- `cd backend && go vet ./... && go test ./...`
-- `cd clients/flutter/agents_ui && flutter analyze && flutter test` if you touched Flutter
-- `clients/macos/linux/test/smoke.sh` (on Linux, after `flutter build linux`) if you touched `clients/macos/linux`
-- `make -C firmware/deck-link/test/host test` and the PlatformIO builds if you touched firmware
-- Keep `docs/` in step with the code: the API table in `docs/protocol.md` is checked against Deck Link
-  by a test, and so are `link.options` and the Go limits.
+- `make test` (go vet, go test, and every page script parses)
+- Keep `docs/protocol.md` in step with the code: the admin package checks its management API table
+  against the routes.
 
 ## Rules
 
 - No secrets, host names, IP addresses, user names or personal paths in code, tests, fixtures or docs.
   Tests use `192.0.2.x` (documentation range) and made-up names.
-- The web API and Deck Link stay at parity: a new endpoint or Agent field needs its `link.proto`
-  counterpart in the same PR (`go test ./internal/link` fails otherwise). Changing `link.proto` means
-  regenerating both sides: `protoc` for Go (see `backend/internal/link/generate.go`) and
-  `firmware/deck-link/tools/generate.sh` for nanopb.
-- Never weaken the security model in `docs/protocol.md`: nothing on the network without TLS 1.3 and a
-  device certificate; the web dashboard stays on `127.0.0.1`.
+- Nothing on the network without TLS 1.3; the web dashboard and `/admin/v1` stay on `127.0.0.1`.
+- A phone is a device: a name, a scope, the audit log and revocation, whatever way it pairs.
 - Write plainly in docs and UI text: say what something does, from the user's side.
 
 ## Adding a harness
 
 Follow [docs/harnesses.md](docs/harnesses.md): a client package under `backend/internal/<name>`, a
 watcher in `backend/internal/daemon`, and a case in `harnessOf` (`harness.go`).
-
-## Adding a Deck Link device
-
-Follow [docs/link/new-device.md](docs/link/new-device.md). Device PRs add a folder under
-`firmware/devices/` and don't touch `proto/`.

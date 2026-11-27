@@ -8,7 +8,7 @@ import {
 } from './deck-core.js';
 import { petSVG, heartSVG, petKind, levelAt, STAGES, STAGE_NAMES, STAGE_LEVEL, MOOD_NAMES, MAX_HEARTS } from './pets.js';
 
-const PAGES = ['home', 'agents', 'boards', 'network', 'general', 'updates', 'troubleshoot', 'about'];
+const PAGES = ['home', 'agents', 'network', 'general', 'troubleshoot', 'about'];
 const SCOPES = [
   { value: 'view', text: 'Look only', icon: 'eye', title: 'Sees the deck, nothing more' },
   { value: 'act', text: 'Can answer', icon: 'reply', title: 'Sees the deck and answers agents' },
@@ -466,9 +466,13 @@ const hasUpdate = (d) => d.status && (d.status.state === 'update' || d.status.st
 async function load(what) {
   const paths = {
     system: '/admin/v1/system', settings: '/admin/v1/settings', devices: '/admin/v1/devices',
-    ports: '/admin/v1/ports', update: '/admin/v1/update', agents: '/admin/v1/agents', diag: '/admin/v1/diagnostics',
-    live: '/v1/live', state: '/v1/state', projects: '/admin/v1/projects', accounts: '/v1/accounts', mcp: '/admin/v1/mcp', bt: '/admin/v1/bluetooth', btBoards: '/admin/v1/bluetooth/boards', jobList: '/admin/v1/jobs', cpu: '/admin/v1/cpu',
+    agents: '/admin/v1/agents', diag: '/admin/v1/diagnostics',
+    live: '/v1/live', state: '/v1/state', projects: '/admin/v1/projects', accounts: '/v1/accounts', mcp: '/admin/v1/mcp', jobList: '/admin/v1/jobs', cpu: '/admin/v1/cpu',
   };
+  // This fork has no boards, Bluetooth or self-update (Homebrew updates it):
+  // what the pages read about them is always empty.
+  const none = { ports: { ports: [] }, update: { state: 'disabled', install: 'brew' }, bt: { available: false }, btBoards: { boards: [] } };
+  if (what in none) { S[what] = none[what]; delete S.errors[what]; return S[what]; }
   try {
     const r = await api('GET', paths[what]);
     S[what] = what === 'accounts' ? (r?.accounts || []) : r;
@@ -484,17 +488,16 @@ const loadAll = (...names) => Promise.all(names.map(load));
 
 function needs(page) {
   return {
-    home: ['update', 'devices', 'ports', 'state'], agent: ['state'], start: ['projects', 'agents', 'state', 'live'], general: ['settings'], agents: ['agents', 'live', 'settings'],
-    boards: ['devices', 'ports', 'settings'], board: ['devices', 'ports', 'settings'], network: ['settings', 'devices'],
-    updates: ['update', 'devices'], troubleshoot: ['diag', 'system'], about: ['system', 'update', 'state'],
-    newboard: ['ports', 'devices'], flash: ['devices', 'ports'],
+    home: ['devices', 'state'], agent: ['state'], start: ['projects', 'agents', 'state', 'live'], general: ['settings'], agents: ['agents', 'live', 'settings'],
+    board: ['devices', 'settings'], network: ['settings', 'devices'],
+    troubleshoot: ['diag', 'system'], about: ['system', 'state'],
   }[page] || [];
 }
 
 // extras: what a page shows when it can, and does without (an older service
 // has no Bluetooth or MCP calls).
 function extras(page) {
-  return { updates: ['jobList'], home: ['projects', 'live'], agent: ['accounts'], boards: ['bt', 'btBoards', 'jobList'], board: ['bt', 'btBoards', 'jobList'], network: ['bt'], agents: ['mcp', 'projects', 'state', 'cpu', 'system'] }[page] || [];
+  return { home: ['projects', 'live'], agent: ['accounts'], agents: ['mcp', 'projects', 'state', 'cpu', 'system'] }[page] || [];
 }
 
 function firstError(page) {
@@ -506,9 +509,9 @@ function firstError(page) {
 
 const agentsList = () => S.state?.agents || [];
 const needsYou = (a) => a.status === 'waiting' || a.status === 'error';
-const boardsWaiting = (sys) => (sys?.boards?.pending || 0) + (sys?.ports?.new || 0);
-const appUpdate = (u) => !!u && ['ready', 'available'].includes(u.state);
-const updatesReady = (sys) => (appUpdate(sys?.update) ? 1 : 0) + (sys?.firmware_updates || 0);
+const boardsWaiting = () => 0; // no boards in this fork
+const appUpdate = () => false; // updates come from Homebrew
+const updatesReady = () => 0;
 
 function badge(id, n, label) {
   const el = $(id);
@@ -523,10 +526,6 @@ function showSystem(sys) {
   setConn(connOK);
   const need = agentsList().filter(needsYou).length;
   badge('#n-home', need, `${plural(need, 'agent')} need${need === 1 ? 's' : ''} you`);
-  const w = boardsWaiting(sys);
-  badge('#n-boards', w, `${plural(w, 'board')} waiting`);
-  const u = updatesReady(sys);
-  badge('#n-updates', u, plural(u, 'update'));
   drawTop();
 }
 
@@ -546,8 +545,6 @@ function drawTop() {
   put(bar,
     c ? cell(pct(c.percent), 'CPU', c.busy ? '#home' : '#agents/cpu', c.busy, c.busy ? `The ${machine()} is busy` : null) : null,
     cell(need, 'need you', '#home', need > 0),
-    cell(updatesReady(sys), updatesReady(sys) === 1 ? 'update' : 'updates', '#updates'),
-    cell(boardsWaiting(sys), 'boards waiting', '#boards'),
     h('a', { class: 'st', href: '#troubleshoot', title: 'Troubleshoot' },
       h('span', {}, h('span', { class: 'p' }, '$'), ' agentctl status'),
       connOK ? h('span', { class: 'okc' }, 'running') : h('span', { class: 'badc' }, 'not answering'),
@@ -1323,8 +1320,6 @@ function summaryStrip() {
   return h('nav', { class: `strip${c ? ' cpu' : ''}`, 'aria-label': 'Summary' },
     c ? h('a', { href: '#agents/cpu', class: c.busy ? 'hotc' : '' }, h('span', { class: 'n' }, pct(c.percent)), h('span', { class: 'l' }, 'CPU', h('br'), cpuSecond(c))) : null,
     h('a', { href: need ? `#home/${encodeURIComponent(agentsList().find(needsYou).id)}` : '#home', class: need ? 'hotc' : '' }, h('span', { class: 'n' }, String(need)), h('span', { class: 'l' }, need === 1 ? 'agent' : 'agents', h('br'), need === 1 ? 'needs you' : 'need you')),
-    h('a', { href: '#updates', onclick: nUpd && S.page === 'home' ? jump('ready') : null }, h('span', { class: 'n' }, String(nUpd)), h('span', { class: 'l' }, nUpd === 1 ? 'update' : 'updates', h('br'), 'ready')),
-    h('a', { href: '#boards' }, h('span', { class: 'n' }, String(nBoards)), h('span', { class: 'l' }, nBoards === 1 ? 'board' : 'boards', h('br'), 'waiting')),
     h('a', { class: 'st', href: '#troubleshoot' },
       h('span', {}, h('span', { class: 'p' }, '$'), ' ', h('span', { class: 'w' }, 'agentctl status')),
       h('span', {}, connOK ? h('span', { class: 'okc' }, 'running') : h('span', { class: 'badc' }, 'not answering'), ` ${sys.version || ''}`)));
@@ -4027,66 +4022,15 @@ function drawFlash() {
 
 function drawNetwork() {
   const s = S.settings;
-  const out = [head('Network', 'No cable', 'needed.')];
+  const out = [head('Network', 'Your phone', 'on your Wi-Fi.')];
   const pending = s.network !== s.networkRunning;
   out.push(h('div', { class: 'cards' }, h('div', { class: 'blk fit' },
     row('Paired devices over the network',
-      pending ? `${s.network ? 'On' : 'Off'} after the service restarts.` : 'Encrypted · only devices you paired',
+      pending ? `${s.network ? 'On' : 'Off'} after the service restarts.` : 'Encrypted · only phones you paired',
       [pending ? btn('Restart now', (e) => restartService(e.currentTarget), 'sm') : null,
         toggle('Let paired devices connect over the network', s.network, (on, el) => patchSettings({ network: on }, el))],
       { pic: ico('lock') }))));
 
-  const err = h('p', { class: 'sub err', role: 'alert' });
-  const editing = !s.wifi?.ssid || S.open.wifiMain;
-  const wifiCard = h('div', { class: 'cards' }, h('div', { class: 'blk fit' }, row(h('span', { class: 'ssidbig' }, s.wifi?.ssid), null, [
-    chip('2.4 GHz', '', null, { title: 'Boards use 2.4 GHz Wi-Fi only' }),
-    btn('Change', () => { S.open.wifiMain = true; draw(); $('#ssid')?.focus(); }, 'sm'),
-    btn('Forget', (e) => patchSettings({ wifi: { forget: true } }, e.currentTarget), 'sm')], { pic: ico('wifi', 'ok') })));
-  if (!editing) out.push(sec('Wi-Fi for boards', 'sent to boards on USB or Bluetooth', null, wifiCard));
-  else out.push(sec('Wi-Fi for boards', 'sent to boards on USB or Bluetooth', null, h('div', { class: 'blk pad' },
-    h('div', { class: 'fields' },
-      h('div', { class: 'field' }, h('label', { for: 'ssid' }, 'Network name'), h('input', { id: 'ssid', type: 'text', autocomplete: 'off', value: s.wifi?.ssid || '', 'data-k': 'ssid' })),
-      h('div', { class: 'field' }, h('label', { for: 'pw' }, 'Password'), h('input', { id: 'pw', type: 'password', autocomplete: 'new-password', placeholder: s.wifi?.ssid ? 'type it again to change it' : '', 'data-k': 'pw' }))),
-    err,
-    h('div', { class: 'actions' },
-      h('span', { class: 'sub grow' }, '2.4 GHz only.'),
-      s.wifi?.ssid ? btn('Cancel', () => { S.open.wifiMain = false; draw(true); }) : null,
-      btn('Save and send to boards', async (e) => {
-        err.textContent = '';
-        const b = e.currentTarget;
-        b.disabled = true;
-        try {
-          const r = await api('PATCH', '/admin/v1/settings', { wifi: { ssid: $('#ssid').value.trim(), password: $('#pw').value, send: true } });
-          S.settings = r.settings;
-          const n = (r.sent || []).length;
-          toast(n ? `Saved and sent to ${plural(n, 'board')} on USB or Bluetooth` : 'Saved. Boards get it when they\'re plugged in or on Bluetooth.');
-          $('#pw').value = '';
-          S.open.wifiMain = false;
-          draw(true);
-        } catch (ex) {
-          err.textContent = ex.message;
-        } finally {
-          if (b.isConnected) b.disabled = false;
-        }
-      }, 'p')))));
-
-  const boards = (S.devices?.devices || []).filter((d) => d.kind === 'serial' && d.state === 'active');
-  const onWifi = boards.filter((d) => d.wifi?.state === 'connected' || d.connection === 'wifi').length;
-  const rows = boards.map((d) => {
-    const right = [];
-    const inHand = d.connection === 'usb' || d.connection === 'bluetooth';
-    if (inHand && d.canWifi !== false && S.open.wifi !== d.id) {
-      if (s.wifi?.ssid && (d.wifi?.own || !d.wifi?.ssid)) {
-        right.push(btn('Send Wi-Fi', (e) => deviceAction(d, 'wifi', { useDefault: true }, e.currentTarget, (r) => r?.message || 'Sent'), 'sm', { title: `Send ${s.wifi.ssid} to it` }));
-      }
-      right.push(btn('Change Wi-Fi', () => { S.open.wifi = d.id; draw(); $(`#ssid-${CSS.escape(d.id)}`)?.focus(); }, 'sm', { title: 'Give it another network' }));
-    } else if (!d.online) right.push(chip('Offline', 'off st', 'offline', { title: d.canWifi !== false ? 'Plug it in to change its Wi-Fi' : null }));
-    return row(h('a', { href: `#board/${encodeURIComponent(d.id)}` }, d.name), null, right, { cls: 'fixr', name: true, off: !d.online, below: linkDots(d), pic: thumb(devScreen(d, 'xs')), extra: S.open.wifi === d.id ? wifiForm(d, () => load('devices')) : null });
-  });
-  if (!rows.length) rows.push(h('div', { class: 'row thin' }, h('span', { class: 'txt dim' }, 'No boards yet.')));
-  out.push(sec('Boards on Wi-Fi', boards.length ? `${onWifi} of ${boards.length}` : null, ['Boards', '#boards'], blk(...rows)));
-
-  out.push(...bluetoothNetwork());
   out.push(phones(s));
   return out;
 }
@@ -4110,18 +4054,18 @@ function bluetoothNetwork() {
   return [sec('Bluetooth', null, null, ...content)];
 }
 
-// phones: pairing a phone or a desk panel, and the ones paired.
+// phones: pairing a phone, and the ones paired.
 function phones(s) {
   const devs = (S.devices?.devices || []).filter((d) => netKind(d));
   const content = [];
-  const pairBtn = h('button', { type: 'button', class: 'btn p sm', disabled: !s.networkRunning, 'data-k': 'pair', onclick: () => { S.pairing = { form: true }; draw(); $('#pair-name')?.focus(); } }, icon('plus', 14, 2.2), 'Pair a phone or panel');
+  const pairBtn = h('button', { type: 'button', class: 'btn p sm', disabled: !s.networkRunning, 'data-k': 'pair', onclick: () => { S.pairing = { form: true }; draw(); $('#pair-name')?.focus(); } }, icon('plus', 14, 2.2), 'Pair a phone');
   pairBtn.title = 'With a one-time code; it sees the deck while it is on your network';
-  if (!S.pairing) content.push(blk(row('Pair a phone or panel', 'With a one-time code', [pairBtn], { pic: ico('phone') })));
+  if (!S.pairing) content.push(blk(row('Pair a phone', 'Scan a QR code, or type a short code', [pairBtn], { pic: ico('phone') })));
   if (!s.networkRunning && !S.pairing) content.push(note('Turn on Paired devices over the network above to pair one.'));
   if (S.pairing?.form) {
-    const scope = S.pairing.scope || 'view';
+    const scope = S.pairing.scope || 'act';
     content.push(h('div', { class: 'blk pad' },
-      h('span', { class: 'eyebrow acc2' }, 'Pair a phone or panel'),
+      h('span', { class: 'eyebrow acc2' }, 'Pair a phone'),
       h('div', { class: 'fields' },
         h('div', { class: 'field' }, h('label', { for: 'pair-name' }, 'A name for it'), h('input', { id: 'pair-name', type: 'text', value: S.pairing.name || 'phone', 'data-k': 'pair-name' })),
         h('div', { class: 'field' }, h('span', { class: 'kl' }, 'It may'), seg('What it may do', SCOPES.slice(0, 2), scope, (v) => { S.pairing.scope = v; S.pairing.name = $('#pair-name').value; draw(); }, { key: 'pair-scope' }))),
@@ -4134,15 +4078,21 @@ function phones(s) {
   } else if (S.pairing?.code) {
     const c = S.pairing.code;
     const code = String(c.code || '');
-    const half = code.length === 6 ? [code.slice(0, 3), code.slice(3)] : [code, ''];
+    const half = code.includes('-') ? [code.split('-')[0] + '-', code.split('-')[1]] : [code, ''];
+    // The QR code (an SVG the service drew): the phone's camera opens the page with the code in it.
+    let qr = null;
+    if (c.qr) {
+      const doc = new DOMParser().parseFromString(c.qr, 'image/svg+xml');
+      qr = h('div', { class: 'pairqr', role: 'img', 'aria-label': 'QR code of the pairing link' }, document.importNode(doc.documentElement, true));
+    }
     content.push(h('div', { class: 'blk pad' },
-      h('span', { class: 'eyebrow acc2' }, 'Pair a phone or panel · the code'),
+      h('span', { class: 'eyebrow acc2' }, 'Pair a phone · the code'),
+      qr,
       h('div', { class: 'term hot', 'aria-label': 'Pairing details' }, h('div', { class: 'bar' }, h('i', {}), 'pairing · works once, for 2 min'),
         h('div', { class: 'body' },
-          h('div', {}, h('span', { class: 'd' }, 'address  '), h('span', { class: 'w' }, c.url)),
-          h('div', { class: 'big' }, half[0], half[1] ? ' ' : '', h('span', { class: 'p' }, half[1])),
-          h('div', {}, h('span', { class: 'd' }, 'deck  '), c.ca))),
-      h('span', { class: 'sub' }, 'Type these in the app on the phone or panel.'),
+          h('div', { class: 'big' }, half[0], h('span', { class: 'p' }, half[1])),
+          h('div', {}, h('span', { class: 'd' }, 'link  '), h('span', { class: 'w' }, c.page || c.url)))),
+      h('span', { class: 'sub' }, c.qr ? 'Scan it with the phone\'s camera, or open the link on the phone, or open the address and type the code.' : 'Open the address on the phone and type the code.'),
       h('div', { class: 'actions' }, btn('Done', () => { S.pairing = null; draw(); }, 'p'))));
   }
   if (devs.length) {
@@ -4155,7 +4105,7 @@ function phones(s) {
       return row(h('a', { href: `#board/${encodeURIComponent(d.id)}` }, d.name), null, right, { below: h('span', { class: 'ldots' }, h('span', { class: `ld ${d.online ? 'on' : 'off'}` }, dot(d.online ? 'on' : 'off', d.online ? 'connected' : 'not connected'), h('span', { class: 'ssid' }, d.online ? 'connected' : seen))), name: true, off: d.state === 'revoked', pic: ico(/panel/i.test(d.model || d.type || '') ? 'panel' : 'phone') });
     })));
   }
-  return sec('Phones and panels', devs.length ? `${devs.length} paired` : null, null, ...content);
+  return sec('Phones', devs.length ? `${devs.length} paired` : null, null, ...content);
 }
 
 async function restartService(btnEl) {
@@ -4288,35 +4238,32 @@ function drawTroubleshoot() {
 
 function drawAbout() {
   const sys = S.system || {};
-  const u = S.update || {};
-  const kinds = { app: 'the app', windows: 'the Windows installer', deb: 'a .deb package', zip: 'agentctl.exe from the .zip', archive: 'install.sh', source: 'built from source' };
+  const kinds = { brew: 'Homebrew', '': 'make install or a build from source' };
   const os = { darwin: 'macOS', linux: 'Linux', windows: 'Windows' }[(sys.platform || '').split('/')[0]] || sys.platform || '';
-  const newer = u.version && u.version !== sys.version && appUpdate(u);
   const lk = (href, title, sub) => h('a', { class: 'lk', href, rel: 'noreferrer', target: '_blank' }, h('span', { class: 'lki' }, icon('out', 16)), h('span', { class: 'serif' }, title), h('span', { class: 'sub' }, sub));
   const agents = agentsList().filter((a) => a.status !== 'exited').length;
   return [
     h('header', { class: 'abouthd' }, h('span', { class: 'aboutspr' }, critter({ hat: { shape: 'propeller', color: 'blue' }, spin: true, cut: '#1A1A18', centre: true })),
       h('div', { class: 'hd' }, h('span', { class: 'eyebrow acc' }, 'About'), h('h1', {}, 'Your agents, on a ', h('em', {}, 'deck.')),
-        h('div', { class: 'actions' }, h('span', { class: 'nm' }, `agents deck ${sys.version || ''}`), h('span', { class: 'sub' }, `${os} · installed with ${kinds[sys.install] || sys.install || 'unknown'}`),
-          newer ? chip(`${u.version} is the latest`, 'acc') : null, newer ? h('a', { class: 'btn link small', href: '#updates' }, 'See the update →') : null))),
+        h('div', { class: 'actions' }, h('span', { class: 'nm' }, `agents deck ${sys.version || ''}`), h('span', { class: 'sub' }, `${os} · installed with ${kinds[sys.install || ''] || sys.install}`)))),
     h('div', { class: 'lks' },
-      lk('https://github.com/brushknight/agents-deck', 'Source and issues', 'github.com/brushknight/agents-deck · the licence'),
-      lk('https://github.com/brushknight/agents-deck/tree/main/docs', 'Documentation', 'How the deck, boards and API work.'),
-      lk('https://brushknight.com/agents-deck', 'The web flasher', 'Firmware on a board from Chrome or Edge.')),
+      lk('https://github.com/kh3dr0n/agents-deck', 'This fork', 'github.com/kh3dr0n/agents-deck · the deck on your phone'),
+      lk('https://github.com/brushknight/agents-deck', 'The original agents deck', 'github.com/brushknight/agents-deck · by brushknight, with boards and apps'),
+      lk('https://github.com/kh3dr0n/agents-deck/tree/main/docs', 'Documentation', 'How the deck and its API work.')),
     h('div', { class: 'term' }, h('div', { class: 'bar' }, h('i', {}), 'In a terminal'), h('div', { class: 'body' },
       h('div', {}, h('span', { class: 'p' }, '$ '), h('span', { class: 'w' }, 'agentctl version')),
       h('div', { class: 'd' }, `agentctl ${sys.version || ''}`),
       h('div', {}, h('span', { class: 'p' }, '$ '), h('span', { class: 'w' }, 'agentctl status')),
-      h('div', { class: 'd' }, connOK ? h('span', { class: 'okc' }, 'running') : h('span', { class: 'badc' }, 'not answering'), ` · ${plural(agents, 'agent')} · ${sys.boards?.online ?? 0} of ${sys.boards?.total ?? 0} boards`))),
+      h('div', { class: 'd' }, connOK ? h('span', { class: 'okc' }, 'running') : h('span', { class: 'badc' }, 'not answering'), ` · ${plural(agents, 'agent')} · ${plural(sys.devices?.total ?? 0, 'phone')} paired`))),
   ];
 }
 
 // ---- pages and routing ------------------------------------------------------------------------
 
 const DRAW = {
-  home: ['home-body', drawHome], agent: ['agent-body', drawAgent], start: ['start-body', drawStart], general: ['general-body', drawGeneral], agents: ['agents-body', drawAgents], boards: ['boards-body', drawBoards],
-  board: ['board-body', drawBoard], newboard: ['newboard-body', drawNewBoard], flash: ['newboard-body', drawFlash], network: ['network-body', drawNetwork],
-  updates: ['updates-body', drawUpdates], troubleshoot: ['troubleshoot-body', drawTroubleshoot], about: ['about-body', drawAbout],
+  home: ['home-body', drawHome], agent: ['agent-body', drawAgent], start: ['start-body', drawStart], general: ['general-body', drawGeneral], agents: ['agents-body', drawAgents],
+  board: ['board-body', drawBoard], network: ['network-body', drawNetwork],
+  troubleshoot: ['troubleshoot-body', drawTroubleshoot], about: ['about-body', drawAbout],
 };
 
 // draw redraws the open page. The timer's redraw (force false) leaves a page
@@ -4340,20 +4287,17 @@ function parseHash() {
   const raw = decodeURIComponent((location.hash || '').slice(1));
   const [page, ...rest] = raw.split('/');
   const arg = rest.join('/');
-  if (page === 'new-board') return ['newboard', arg];
-  if (page === 'flash') return ['flash', arg];
   if (page === 'board' && arg) return ['board', arg];
   if (page === 'agent' && arg) return ['agent', arg];
   if (page === 'home' && arg) return ['home', arg];
   if (page === 'start') return ['start', arg];
   if (page === 'agents') return ['agents', arg];
   if (page === 'help') return ['troubleshoot', ''];
-  if (page === 'boards') return ['boards', arg];
   return [PAGES.includes(page) ? page : 'home', ''];
 }
 
-const SECTION = { flash: 'newboard' };
-const NAV = { newboard: 'boards', flash: 'boards', board: 'boards', agent: 'home', start: 'home' };
+const SECTION = {};
+const NAV = { board: 'network', agent: 'home', start: 'home' };
 
 async function route(initial) {
   const [page, arg] = parseHash();

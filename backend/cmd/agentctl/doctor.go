@@ -215,7 +215,7 @@ func doctorChecks(e doctorEnv) []check {
 	if e.cfg.DeviceAddr == "" {
 		add(check{name: "network", detail: "off (deviceAddr is empty): only this computer can reach the deck"})
 	} else {
-		add(check{name: "network", detail: "listening on " + e.cfg.DeviceAddr + " for paired devices (TLS 1.3); other machines and boards need it open in the firewall"})
+		add(check{name: "network", detail: "listening on " + e.cfg.DeviceAddr + " for paired devices (TLS 1.3); phones and other machines need it open in the firewall"})
 	}
 	return out
 }

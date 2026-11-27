@@ -72,16 +72,10 @@ _agentctl() {
     'handoff:continue a Claude session in another account'
     'sim:simulated agents for demos'
     'web:open the dashboard in the browser'
-    'pair:pair a device'
-    'devices:paired devices and boards'
+    'pair:pair a phone (QR code)'
+    'devices:paired phones and devices'
     'machines:the machines of a multi-node workspace'
     'doctor:is this computer ready to run agents'
-    'link:Deck Link boards (USB or Wi-Fi)'
-    'ports:USB ports and what is on them'
-    'bluetooth:boards over Bluetooth'
-    'flash:write firmware to a board over USB'
-    'firmware:the firmware in the latest release and builds made here'
-    'update:look for a new release, and install it'
     'system:what the service is doing'
     'settings:show or change the service settings'
     'diagnostics:a report to send when something is wrong'
@@ -146,16 +140,14 @@ _agentctl() {
           '--patience[seconds before prompts self-answer, -1 never]:seconds:(30 45 90 -1)'
       fi ;;
     pair)
-      _agentctl_args '--scope[what it may do]:scope:(view act admin)' '--bundle[write a key and certificate]:file:_files' '--rotate[issue a new token]' ;;
+      _agentctl_args '--scope[what it may do]:scope:(view act admin)' '--bundle[write a key and certificate]:file:_files' ;;
     devices)
       if (( CURRENT == 3 )); then
-        local -a sub; sub=('revoke:cut a device off' 'approve:approve a board' 'remove:forget a device' 'scope:change what a device may do'
-          'rename:rename a board' 'update:update a board'"'"'s firmware' 'uplink:how a board reaches this computer'
-          'reset:start the certificates over' 'auto-approve:approve new boards on USB by themselves')
+        local -a sub; sub=('revoke:cut a device off' 'remove:forget a device' 'scope:change what a device may do'
+          'rename:rename a device' 'reset:start the certificates over')
         _describe -t devices 'devices command' sub
-      elif (( CURRENT == 4 )) && [[ ${words[3]} == (revoke|approve|remove|scope|rename|update|uplink) ]]; then _agentctl_devices
+      elif (( CURRENT == 4 )) && [[ ${words[3]} == (revoke|remove|scope|rename) ]]; then _agentctl_devices
       elif (( CURRENT == 5 )) && [[ ${words[3]} == scope ]]; then _values 'scope' view act admin
-      elif (( CURRENT == 5 )) && [[ ${words[3]} == uplink ]]; then _values 'uplink' auto wifi ble
       elif [[ ${words[3]} == reset ]]; then _agentctl_args '--yes[do not ask]'
       fi ;;
     machines)
@@ -166,35 +158,13 @@ _agentctl() {
         _describe -t machines 'machines command' sub
       elif (( CURRENT == 4 )) && [[ ${words[3]} == remove ]]; then _agentctl_values machines 'machines'
       fi ;;
-    link)
-      if (( CURRENT == 3 )); then
-        local -a sub; sub=('status:boards and ports' 'ports:find ports' 'add:register a port' 'rm:forget a port'
-          'wifi:give a board its Wi-Fi network' 'pair:a new Wi-Fi certificate for a board' 'update:put an app image on a board'
-          'sim:be a board without hardware' 'check:test a board'"'"'s firmware against a demo deck')
-        _describe -t link 'link command' sub
-      elif (( CURRENT == 4 )) && [[ ${words[3]} == (add|rm|check) ]]; then _files -W /dev -g 'cu.*'
-      fi ;;
-    ports)
-      if (( CURRENT == 3 )); then _values 'action' register identify forget
-      elif (( CURRENT == 4 )); then _files -W /dev -g 'cu.*'
-      fi ;;
-    bluetooth|ble)
-      if (( CURRENT == 3 )); then
-        local -a sub; sub=('scan:find a board nearby' 'ls:boards over Bluetooth' 'add:add a board with the code on its screen')
-        _describe -t bluetooth 'bluetooth command' sub
-      fi ;;
-    flash)
-      _agentctl_args '--board[the board type]:board:' '--version[firmware version]:version:' '--offset[where to write]:offset:(0x0 0x10000)' '--probe[only check the board]' '--local[the build made on this computer]' '*:port or image:_files' ;;
-    firmware)   if (( CURRENT == 3 )); then _values 'action' ls add rm; elif [[ $words[3] == add ]]; then _files; fi ;;
-    update)     _agentctl_args '--check[only look]' '--yes[do not ask]' ;;
     settings)
-      if (( CURRENT == 3 )); then _values 'setting' start-at-login notifications sound restore updates network
+      if (( CURRENT == 3 )); then _values 'setting' start-at-login notifications sound restore network
       elif (( CURRENT == 4 )); then
         case ${words[3]} in
           start-at-login|sound|network) _values 'value' on off ;;
           notifications) _values 'value' off attention finished ;;
           restore) _values 'value' ask auto ;;
-          updates) _values 'value' notify auto off ;;
         esac
       fi ;;
     status)     _agentctl_args '--json[print it as JSON]' ;;
