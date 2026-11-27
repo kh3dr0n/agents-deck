@@ -158,7 +158,7 @@ func (a *Admin) deviceRows() []DeviceRow {
 				row.Wifi = w
 			}
 		}
-		if d.Kind == devices.Network && !row.Online && !d.LastSeen.IsZero() && time.Since(d.LastSeen) < 90*time.Second {
+		if (d.Kind == devices.Network || d.Kind == devices.Browser) && !row.Online && !d.LastSeen.IsZero() && time.Since(d.LastSeen) < 90*time.Second {
 			row.Online, row.Connection = true, "network"
 		}
 		if d.Kind == devices.Serial && row.Wifi == nil {

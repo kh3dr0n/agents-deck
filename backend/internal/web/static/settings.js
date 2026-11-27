@@ -430,13 +430,14 @@ function boardOf(s) {
   if (/lcd-4\b|4[″"]|square/.test(s)) return 'waveshare-touch-lcd-4';
   return '';
 }
-const devBoard = (d) => (d.kind === 'network' ? '' : boardOf(`${d.board || ''} ${d.type || ''} ${d.model || ''}`));
+const netKind = (d) => d.kind === 'network' || d.kind === 'browser'; // a phone or panel (browser: a phone's browser, paired with a code)
+const devBoard = (d) => (netKind(d) ? '' : boardOf(`${d.board || ''} ${d.type || ''} ${d.model || ''}`));
 
 // screen: the board's own screen in its frame; size xs, (64), mid, lg or xl.
 function screen(key, size = '', off = false, kind = '') {
   const round = /lcd-21|lcd-28c/.test(key), strip = /lcd-147/.test(key);
   const cls = ['scr', size, round ? 'round' : '', strip ? 'strip' : '', off ? 'off' : ''].filter(Boolean).join(' ');
-  if (!key) return h('span', { class: `${cls} none`, 'aria-hidden': 'true' }, icon(kind === 'network' ? 'phone' : 'board', size === 'xs' ? 16 : 26, 1.8));
+  if (!key) return h('span', { class: `${cls} none`, 'aria-hidden': 'true' }, icon((kind === 'network' || kind === 'browser') ? 'phone' : 'board', size === 'xs' ? 16 : 26, 1.8));
   return h('span', { class: cls, 'aria-hidden': 'true' }, h('img', { src: `./boards/${key}.png`, alt: '', decoding: 'async' }));
 }
 const devScreen = (d, size) => screen(devBoard(d), size, !d.online, d.kind);
@@ -2477,7 +2478,7 @@ async function installApp(el) {
 }
 
 function waitingCard(d) {
-  const how = d.connection === 'bluetooth' ? 'Over Bluetooth.' : d.connection === 'usb' ? 'Plugged in over USB.' : d.kind === 'network' ? 'Over the network.' : '';
+  const how = d.connection === 'bluetooth' ? 'Over Bluetooth.' : d.connection === 'usb' ? 'Plugged in over USB.' : netKind(d) ? 'Over the network.' : '';
   return rcard(devScreen(d, ''), 'Wants to join', d.name, [how, d.model ? `${d.model}.` : ''].filter(Boolean).join(' '), [
     btn('Approve', (e) => deviceAction(d, 'approve', {}, e.currentTarget, `${d.name} approved`), 'p'),
     btn('Not mine', (e) => deviceAction(d, 'remove', {}, e.currentTarget, `${d.name} removed`)),
@@ -2936,7 +2937,7 @@ async function deviceAction(d, action, body, btnEl, okMsg) {
   const r = await busy(btnEl, () => api('POST', `/admin/v1/devices/${encodeURIComponent(d.id)}/${action}`, body), okMsg);
   await loadAll('devices', 'system');
   showSystem(S.system);
-  if (action === 'remove' && r !== undefined && S.page === 'board' && S.arg === d.id) { location.hash = d.kind === 'network' ? '#network' : '#boards'; return r; }
+  if (action === 'remove' && r !== undefined && S.page === 'board' && S.arg === d.id) { location.hash = netKind(d) ? '#network' : '#boards'; return r; }
   draw(true);
   return r;
 }
@@ -3455,7 +3456,7 @@ function renameLine(d) {
 
 function drawBoard() {
   const d = (S.devices.devices || []).find((x) => x.id === S.arg);
-  const backTo = d && d.kind === 'network' ? ['#network', 'Network'] : ['#boards', 'All boards'];
+  const backTo = d && netKind(d) ? ['#network', 'Network'] : ['#boards', 'All boards'];
   const back = h('a', { class: 'btn link', href: backTo[0] }, icon('back', 14), backTo[1]);
   if (!d) return [back, head('Boards', 'Not here', 'any more.'), note('This board was removed, or the link is old.')];
   for (const j of S.jobList?.jobs || []) putJob(j);
@@ -3463,7 +3464,7 @@ function drawBoard() {
   const chips = [connChip(d)];
   if (d.online && VIA[d.connection]) chips[0] = chip(VIA[d.connection], 'ok', VIA_ICON[d.connection], { title: `Connected over ${VIA[d.connection]}` });
   if (d.firmware) chips.push(chip(`Firmware ${d.firmware}`));
-  if (d.kind === 'network') chips.push(chip(scopeWords(d.scope), 'acc'));
+  if (netKind(d)) chips.push(chip(scopeWords(d.scope), 'acc'));
   let side = null;
   if (d.state === 'waiting') {
     side = rcard(null, 'Wants to join', null, 'Approve it to show your deck on it.', [
@@ -3478,7 +3479,7 @@ function drawBoard() {
     : h('div', { class: 'nmrow' }, h('h1', { class: 'sm' }, d.name), d.state !== 'revoked' ? h('button', { type: 'button', class: 'btn link', 'data-k': `ren-${d.id}`, onclick: () => { S.open.rename = d.id; draw(); $(`#name-${CSS.escape(d.id)}`)?.select(); } }, 'Rename') : null);
   const header = h('header', { class: 'bhead' },
     h('span', { class: 'm6' }, devScreen(d, 'xl')),
-    h('div', { class: 'grow' }, h('span', { class: 'eyebrow acc' }, d.model || (d.kind === 'network' ? 'Phone or panel' : d.type || 'Board')), title, h('div', { class: 'chips' }, chips)),
+    h('div', { class: 'grow' }, h('span', { class: 'eyebrow acc' }, d.model || (netKind(d) ? 'Phone or panel' : d.type || 'Board')), title, h('div', { class: 'chips' }, chips)),
     side);
   if (S.open.rename === d.id) header.querySelector('.grow').prepend(h('h1', { class: 'sr' }, d.name));
 
@@ -4111,7 +4112,7 @@ function bluetoothNetwork() {
 
 // phones: pairing a phone or a desk panel, and the ones paired.
 function phones(s) {
-  const devs = (S.devices?.devices || []).filter((d) => d.kind === 'network');
+  const devs = (S.devices?.devices || []).filter((d) => netKind(d));
   const content = [];
   const pairBtn = h('button', { type: 'button', class: 'btn p sm', disabled: !s.networkRunning, 'data-k': 'pair', onclick: () => { S.pairing = { form: true }; draw(); $('#pair-name')?.focus(); } }, icon('plus', 14, 2.2), 'Pair a phone or panel');
   pairBtn.title = 'With a one-time code; it sees the deck while it is on your network';
@@ -4376,7 +4377,7 @@ async function route(initial) {
   let navPage = NAV[page] || page;
   if (page === 'board') {
     const d = (S.devices?.devices || []).find((x) => x.id === arg);
-    if (d && d.kind === 'network') navPage = 'network';
+    if (d && netKind(d)) navPage = 'network';
   }
   document.querySelectorAll('.nav a').forEach((a) => {
     if (a.dataset.page === navPage) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
