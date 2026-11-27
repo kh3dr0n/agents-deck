@@ -14,6 +14,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -109,4 +110,19 @@ func (s *Server) pairBrowser(w http.ResponseWriter, r *http.Request) {
 	}
 	log.Printf("paired browser %s (%s)", name, scope)
 	writeJSON(w, http.StatusOK, map[string]string{"name": name, "scope": string(scope)})
+}
+
+// phonePage is the phone page's address for a phone on this network: the
+// first LAN address (phones often can't resolve .local names), else the
+// listener's own URL.
+func (s *Server) phonePage() string {
+	for _, h := range s.DeviceHosts {
+		if !strings.HasSuffix(h, ".local") && h != "" {
+			if strings.Contains(h, ":") {
+				h = "[" + h + "]"
+			}
+			return "https://" + h + ":" + strconv.Itoa(s.DevicePort) + "/"
+		}
+	}
+	return s.DeviceURL + "/"
 }

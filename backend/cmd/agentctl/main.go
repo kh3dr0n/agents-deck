@@ -958,14 +958,16 @@ func pair(args []string) error {
 		fmt.Printf("paired %s (%s). Copy %s to the device, then delete it here: it holds the device's private key.\n", name, *scope, *bundle)
 		return nil
 	}
-	var res struct{ Code, URL, CA, Expires string }
+	var res struct{ Code, URL, CA, Expires, Page string }
 	if err := call("POST", "/local/devices/code", body, &res); err != nil {
 		return err
 	}
-	out, _ := json.MarshalIndent(map[string]string{"url": res.URL, "ca": res.CA, "code": res.Code}, "", "  ")
-	fmt.Printf("pairing code for %s (%s), valid 2 minutes, single use:\n%s\n", name, *scope, out)
-	fmt.Println("the device makes its own key and sends a certificate request with this code to POST /v1/pair")
-	fmt.Printf("or, from a phone's browser on this network: open %s/ and type the code\n", res.URL)
+	page, _, _ := strings.Cut(res.Page, "#")
+	fmt.Printf("pairing code for %s (%s), valid 2 minutes, single use:\n\n    %s\n\n", name, *scope, res.Code)
+	if res.Page != "" {
+		fmt.Printf("on the phone, open this link (the code is in it):\n    %s\nor open %s and type the code.\n\n", res.Page, page)
+	}
+	fmt.Printf("a panel or app that makes its own key: POST /v1/pair to %s (CA %s)\n", res.URL, res.CA)
 	return nil
 }
 

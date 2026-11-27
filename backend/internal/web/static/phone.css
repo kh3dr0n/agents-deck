@@ -13,10 +13,13 @@ body.phone {
 
 /* the bar: "agents  3 wait · 4 run", then the two pages */
 .pbar { position: sticky; top: 0; z-index: 2; background: var(--term); padding: 12px 0 10px; }
-.pttl { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; font-family: var(--f-mono); }
+.pttl { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-family: var(--f-mono); }
 .pttl b { font-size: 18px; color: var(--ink); }
 .pcount { font-size: 13px; color: var(--orange); font-weight: 700; }
 .pcount.off { color: var(--dim); }
+.pttl .pcount { margin-left: auto; }
+.pfs { width: 40px; height: 32px; flex: none; background: var(--panel); border: 1px solid var(--rule); color: var(--ink); font-size: 18px; line-height: 1; cursor: pointer; }
+:fullscreen body.phone, body.phone:fullscreen { background: var(--term); }
 .ptabs { display: flex; gap: 6px; margin-top: 10px; }
 .ptab { flex: 1; min-height: 40px; background: var(--panel); color: var(--muted); border: 1px solid var(--rule); font: 600 13px var(--f-mono); cursor: pointer; }
 .ptab.on { color: var(--term); background: var(--ink); border-color: var(--ink); }
@@ -71,5 +74,5 @@ body.phone {
 .ppair h1 { font-family: var(--f-serif); font-size: 40px; }
 .ppair p { color: var(--text); }
 .ppair pre { margin: 0; padding: 10px; background: var(--panel); border: 1px solid var(--rule); font: 14px var(--f-mono); color: var(--ink); }
-.ppair input { min-height: 48px; padding: 0 12px; background: var(--panel); border: 1px solid var(--edge); color: var(--ink); font: 16px var(--f-mono); letter-spacing: 0.04em; }
+.ppair input { min-height: 56px; padding: 0 12px; background: var(--panel); border: 1px solid var(--edge); color: var(--ink); font: 700 26px var(--f-mono); letter-spacing: 0.12em; text-align: center; }
 .ppair input:focus { outline: 2px solid var(--orange); outline-offset: 1px; }

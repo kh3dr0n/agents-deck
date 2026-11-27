@@ -121,19 +121,67 @@ function needsYouSpots() {
   return { spots, count: placed + wanting.filter((a) => !a.attentionSlot).length };
 }
 
+// ---------------------------------------------------------------- full screen
+// The browser's bars hidden, as on a board. Remembered on this phone: the
+// next tap after a reload goes full screen again (browsers only allow it on
+// a tap).
+const FS_KEY = 'deck-fullscreen';
+const root = document.documentElement;
+const canFull = () => !!(root.requestFullscreen || root.webkitRequestFullscreen);
+const isFull = () => !!(document.fullscreenElement || document.webkitFullscreenElement);
+const wantFull = (v) => { try { if (v === undefined) return localStorage.getItem(FS_KEY) === '1'; localStorage.setItem(FS_KEY, v ? '1' : '0'); } catch { /* private window */ } return false; };
+async function enterFull() {
+  try {
+    if (root.requestFullscreen) await root.requestFullscreen({ navigationUI: 'hide' });
+    else root.webkitRequestFullscreen?.();
+  } catch { /* refused: stays in the page */ }
+}
+async function toggleFull() {
+  if (isFull()) { wantFull(false); try { await (document.exitFullscreen || document.webkitExitFullscreen).call(document); } catch { /* already out */ } return; }
+  wantFull(true);
+  await enterFull();
+}
+document.addEventListener('fullscreenchange', () => draw());
+document.addEventListener('webkitfullscreenchange', () => draw());
+document.addEventListener('click', (e) => {
+  if (wantFull() && !isFull() && canFull() && !e.target.closest?.('.pfs')) enterFull();
+}, true);
+
 // ---------------------------------------------------------------- views
 function counts() {
   const wait = S.agents.filter((a) => a.status === 'waiting' || a.status === 'error').length;
   const run = S.agents.filter((a) => a.status === 'running' || a.status === 'starting').length;
   return [wait && `${wait} wait`, run && `${run} run`].filter(Boolean).join(' · ') || `${S.agents.length} idle`;
 }
+// The bar is made once and its words changed in place (a finger on a tab or
+// the full-screen button keeps it).
+const B = {};
 function bar() {
+  if (!B.el) {
+    const tab = (v, label) => h('button', { type: 'button', class: 'ptab', onclick: () => { S.view = v; draw(); } }, label);
+    B.count = h('span', { class: 'pcount' });
+    B.fs = canFull() ? h('button', { type: 'button', class: 'pfs', onclick: toggleFull }) : null;
+    B.deck = tab('deck', 'Deck');
+    B.needs = tab('needs', 'Needs you');
+    B.el = h('header', { class: 'pbar' },
+      h('div', { class: 'pttl' }, h('b', {}, 'agents'), B.count, B.fs),
+      h('nav', { class: 'ptabs' }, B.deck, B.needs));
+  }
   const { count } = needsYouSpots();
-  const tab = (v, label) => h('button', { type: 'button', class: `ptab${S.view === v ? ' on' : ''}`, 'aria-pressed': S.view === v ? 'true' : 'false',
-    onclick: () => { S.view = v; draw(); } }, label);
-  return h('header', { class: 'pbar' },
-    h('div', { class: 'pttl' }, h('b', {}, 'agents'), h('span', { class: `pcount${S.live ? '' : ' off'}` }, S.live ? counts() : 'connecting…')),
-    h('nav', { class: 'ptabs' }, tab('deck', 'Deck'), tab('needs', count ? `Needs you · ${count}` : 'Needs you')));
+  B.count.className = `pcount${S.live ? '' : ' off'}`;
+  B.count.textContent = S.live ? counts() : 'connecting…';
+  for (const [v, el] of [['deck', B.deck], ['needs', B.needs]]) {
+    el.classList.toggle('on', S.view === v);
+    el.setAttribute('aria-pressed', S.view === v ? 'true' : 'false');
+  }
+  B.needs.textContent = count ? `Needs you · ${count}` : 'Needs you';
+  if (B.fs) {
+    const label = isFull() ? 'Leave full screen' : 'Full screen';
+    B.fs.setAttribute('aria-label', label);
+    B.fs.title = label;
+    B.fs.textContent = isFull() ? '⤡' : '⤢';
+  }
+  return B.el;
 }
 const grids = { deck: h('section', { class: 'pgrid' }), needs: h('section', { class: 'pgrid ny' }) };
 const empty = h('p', { class: 'pempty' }, 'No agents yet. Start one on the computer: agentctl new');
@@ -192,14 +240,20 @@ function card(a) {
 }
 
 function pairView() {
-  const input = h('input', { id: 'code', type: 'text', inputmode: 'text', autocomplete: 'one-time-code', autocapitalize: 'off',
-    spellcheck: 'false', placeholder: 'the code from agentctl pair', 'aria-label': 'Pairing code' });
+  const input = h('input', { id: 'code', type: 'text', inputmode: 'text', autocomplete: 'one-time-code', autocapitalize: 'characters',
+    autocorrect: 'off', spellcheck: 'false', maxlength: '9', placeholder: 'XXXX-XXXX', 'aria-label': 'Pairing code',
+    value: S.code || '' });
+  // Shown as typed: upper case, a dash after four.
+  input.addEventListener('input', () => {
+    const v = input.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8);
+    input.value = v.length > 4 ? `${v.slice(0, 4)}-${v.slice(4)}` : v;
+  });
   const submit = async (e) => {
     e.preventDefault();
     if (S.busy) return;
     S.busy = true; S.err = '';
     try {
-      await api('POST', '/v1/pair/browser', { code: input.value.replace(/\s+/g, '') });
+      await api('POST', '/v1/pair/browser', { code: input.value });
       S.busy = false; start();
     } catch (err) {
       S.busy = false; S.err = err.message; draw();
@@ -209,7 +263,7 @@ function pairView() {
     h('h1', {}, 'agents deck'),
     h('p', {}, 'Pair this browser with the deck. On the computer, run:'),
     h('pre', {}, 'agentctl pair phone'),
-    h('p', {}, 'and type the code it prints here within 2 minutes.'),
+    h('p', {}, 'and open the link it prints on this phone, or type its code here within 2 minutes.'),
     input,
     h('button', { type: 'submit', class: 'pbtn p' }, 'Pair'),
     S.err ? h('p', { class: 'perr' }, S.err) : null);
@@ -228,11 +282,11 @@ function draw() {
     if (S.err) app.querySelector('.ppair').append(h('p', { class: 'perr' }, S.err));
     return;
   }
-  if (parts.mode !== 'deck') { parts.mode = 'deck'; parts.barSig = parts.gridSig = parts.cardSig = ''; app.replaceChildren(); }
+  if (parts.mode !== 'deck') { parts.mode = 'deck'; parts.barSig = parts.gridSig = parts.cardSig = ''; parts.grid = parts.card = null; app.replaceChildren(); }
   const open = S.open && S.agents.find((a) => a.id === S.open);
   if (S.open && !open) S.open = null;
-  const barSig = JSON.stringify([S.view, S.live, S.live && counts(), needsYouSpots().count]);
-  if (barSig !== parts.barSig) { const n = bar(); parts.bar ? parts.bar.replaceWith(n) : app.append(n); parts.bar = n; parts.barSig = barSig; }
+  const barSig = JSON.stringify([S.view, S.live, S.live && counts(), needsYouSpots().count, isFull()]);
+  if (barSig !== parts.barSig) { const n = bar(); if (n.parentNode !== app) app.prepend(n); parts.barSig = barSig; }
   const gridSig = JSON.stringify([S.view, S.agents.map(tileSig)]);
   if (gridSig !== parts.gridSig) {
     const n = S.view === 'needs' ? needsView() : deckView();
@@ -260,10 +314,23 @@ function apply(st) {
   S.live = true;
   draw();
 }
+// A link from `agentctl pair` carries the code: https://…/#code=ABCD-EFGH.
+// Taken out of the address at once, so it isn't kept in the history.
+function codeFromLink() {
+  const m = /(?:^#|&)code=([A-Za-z0-9-]{4,12})/.exec(location.hash);
+  if (location.hash) history.replaceState(null, '', location.pathname);
+  return m ? m[1].toUpperCase() : '';
+}
+S.code = codeFromLink();
 async function start() {
   try {
     apply(await api('GET', '/v1/state'));
   } catch (e) {
+    if (e.status === 401 && S.code) {
+      const code = S.code;
+      S.code = '';
+      try { await api('POST', '/v1/pair/browser', { code }); return start(); } catch (err) { S.err = err.message; S.code = code; }
+    }
     if (e.status === 401) { S.view = 'pair'; draw(); return; }
     S.live = false; draw();
     setTimeout(start, 3000);

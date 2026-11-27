@@ -120,6 +120,7 @@ type Registry struct {
 	loaded  bool
 	devices map[string]*Device
 	codes   map[string]pairCode
+	misses  int                  // wrong pairing codes since the last right one (browser.go)
 	seenAt  map[string]time.Time // last saved LastSeen, to save at most once a minute
 	set     Settings
 }
@@ -599,7 +600,8 @@ func (r *Registry) NewPairingCode(name string, scope Scope, code string) error {
 			delete(r.codes, c)
 		}
 	}
-	r.codes[code] = pairCode{name: name, scope: scope, expires: now.Add(PairingCodeTTL)}
+	r.misses = 0 // a new code: guesses at the old ones don't count against it
+	r.codes[NormalizeCode(code)] = pairCode{name: name, scope: scope, expires: now.Add(PairingCodeTTL)}
 	return nil
 }
 
@@ -608,14 +610,22 @@ func (r *Registry) RedeemPairingCode(code string, equal func(a, b string) bool) 
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.load()
+	code = NormalizeCode(code)
 	for c, p := range r.codes {
 		if equal(c, code) {
 			delete(r.codes, c)
 			if time.Now().After(p.expires) {
 				return "", "", false
 			}
+			r.misses = 0
 			return p.name, p.scope, true
 		}
+	}
+	// Codes are short (NewShortCode): too many wrong ones throw away every
+	// code waiting, so guessing can't win; run `agentctl pair` again.
+	if r.misses++; r.misses >= MaxCodeMisses {
+		r.codes = map[string]pairCode{}
+		r.misses = 0
 	}
 	return "", "", false
 }
