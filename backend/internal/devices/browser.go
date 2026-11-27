@@ -1,10 +1,45 @@
 package devices
 
 import (
+	"crypto/rand"
 	"crypto/subtle"
 	"fmt"
+	"math/big"
+	"strings"
 	"time"
 )
+
+// codeAlphabet: letters and digits that can't be mistaken for each other
+// (no 0/O, 1/I/L).
+const codeAlphabet = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
+
+// MaxCodeMisses wrong codes in a row throw away every pairing code waiting.
+const MaxCodeMisses = 10
+
+// NewShortCode is a one-time pairing code of 8 characters from codeAlphabet
+// (31^8, about 8.5e11), easy to type on a phone: shown as XXXX-XXXX.
+func NewShortCode() string {
+	b := make([]byte, 8)
+	for i := range b {
+		n, err := rand.Int(rand.Reader, big.NewInt(int64(len(codeAlphabet))))
+		if err != nil {
+			panic(err)
+		}
+		b[i] = codeAlphabet[n.Int64()]
+	}
+	return string(b)
+}
+
+// NormalizeCode is a typed code as stored: upper case, letters and digits only.
+func NormalizeCode(s string) string {
+	var b strings.Builder
+	for _, c := range strings.ToUpper(s) {
+		if (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') {
+			b.WriteRune(c)
+		}
+	}
+	return b.String()
+}
 
 // AddBrowser records a browser paired with a one-time code (kind browser):
 // tokenHash is the SHA-256 of the token in its cookie. Pairing a name again

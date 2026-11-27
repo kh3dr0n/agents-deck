@@ -2,6 +2,7 @@ package devices
 
 import (
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -49,5 +50,35 @@ func TestBrowserDevice(t *testing.T) {
 	// A certificate serial never finds a browser.
 	if _, ok := r.ByCertSerial(""); ok {
 		t.Error("empty serial matched")
+	}
+}
+
+func TestShortPairingCode(t *testing.T) {
+	eq := func(a, b string) bool { return a == b }
+	r := &Registry{Path: filepath.Join(t.TempDir(), "devices.json")}
+	c := NewShortCode()
+	if len(c) != 8 || strings.ContainsAny(c, "01ILO") || NormalizeCode(c) != c {
+		t.Fatalf("code %q", c)
+	}
+	// Typed any way: lower case, a dash, spaces.
+	_ = r.NewPairingCode("phone", Act, c)
+	if n, _, ok := r.RedeemPairingCode(" "+strings.ToLower(c[:4])+"-"+c[4:]+" ", eq); !ok || n != "phone" {
+		t.Fatal("typed code refused")
+	}
+	// Ten wrong guesses throw away the codes waiting, so guessing can't win.
+	_ = r.NewPairingCode("phone", Act, c)
+	for range 10 {
+		r.RedeemPairingCode("WRONGXYZ", eq)
+	}
+	if _, _, ok := r.RedeemPairingCode(c, eq); ok {
+		t.Error("code still works after 10 wrong guesses")
+	}
+	// Fewer than ten don't.
+	_ = r.NewPairingCode("phone", Act, c)
+	for range 9 {
+		r.RedeemPairingCode("WRONGXYZ", eq)
+	}
+	if _, _, ok := r.RedeemPairingCode(c, eq); !ok {
+		t.Error("code lost after 9 wrong guesses")
 	}
 }
