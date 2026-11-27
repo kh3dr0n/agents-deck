@@ -160,31 +160,6 @@ type Server struct {
 	// over Wi-Fi: the Mac's .local name first, then its LAN addresses.
 	DeviceHosts []string
 	DevicePort  int
-	// DeviceLink serves GET /v1/link on the network listener: a paired
-	// board's Deck Link session over TLS (link.DeviceUpgradeHandler).
-	DeviceLink func(w http.ResponseWriter, r *http.Request, d devices.Device)
-	// DeviceFirmware serves GET /v1/firmware/{board}/{version} on the network
-	// listener: the app image a board on Wi-Fi was offered
-	// (link.FirmwareHandler, which checks and audits it).
-	DeviceFirmware func(w http.ResponseWriter, r *http.Request, d devices.Device)
-	// LinkFirmware offers a board on Wi-Fi an image file (POST
-	// /local/link/firmware, linkfirmware.go); LinkFirmwareStatus is its GET.
-	LinkFirmware       func(device, board, version, file string) (int, string)
-	LinkFirmwareStatus func() any
-	// LinkWifi sends Wi-Fi credentials to a board connected over USB serial
-	// (POST /local/link/wifi); it returns the board's answer.
-	LinkWifi func(device, ssid, password string, forget bool) (int, string)
-	// LinkWifiDefault sets (or, with forget, clears) the default network that
-	// boards plugged in over USB get by themselves (POST
-	// /local/link/wifi-default); LinkWifiUseDefault sends it to a board on USB
-	// now (POST /local/link/wifi with "useDefault").
-	LinkWifiDefault    func(ssid, password string, forget bool) error
-	LinkWifiUseDefault func(device string) (int, string)
-	// LinkUpgrade turns POST /local/link into a Deck Link stream (a board
-	// without hardware: agentctl link sim); LinkStatus is GET /local/link:
-	// {"ports": serial ports, "boards": connected boards on either transport}.
-	LinkUpgrade http.HandlerFunc
-	LinkStatus  func() any
 	// Admin serves the management API, /admin/v1 (internal/admin): on the
 	// unix socket and on the loopback dashboard behind its session, never on
 	// the network listener. nil: not served.
@@ -737,20 +712,7 @@ func (s *Server) UnixHandler(lc LocalController) http.Handler {
 	}
 	s.localDevices(mux)
 	s.localMachines(mux)
-	if s.LinkUpgrade != nil {
-		mux.HandleFunc("POST /local/link", s.LinkUpgrade)
-	}
 	mux.HandleFunc("/local/mcp", s.serveMCP) // agentctl mcp (stdio): still needs a token
-	mux.HandleFunc("POST /local/link/wifi", s.linkWifi)
-	mux.HandleFunc("POST /local/link/wifi-default", s.linkWifiDefault)
-	mux.HandleFunc("/local/link/firmware", s.linkFirmware)
-	mux.HandleFunc("GET /local/link", func(w http.ResponseWriter, r *http.Request) {
-		if s.LinkStatus == nil {
-			writeJSON(w, http.StatusOK, map[string]any{"ports": []any{}, "boards": []any{}})
-			return
-		}
-		writeJSON(w, http.StatusOK, s.LinkStatus())
-	})
 	mux.HandleFunc("POST /hook", func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(io.LimitReader(r.Body, 1<<20))
 		if err := lc.Hook(r.URL.Query().Get("agent"), body); err != nil {

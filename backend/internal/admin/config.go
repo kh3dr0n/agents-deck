@@ -6,8 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
-
-	"github.com/brushknight/agents-deck/backend/internal/link"
 )
 
 // config.json is shared with the rest of the service and with agentctl set:
@@ -61,44 +59,6 @@ func boolean(cfg map[string]any, key string, def bool) bool {
 		return v
 	}
 	return def
-}
-
-// registeredPorts is config.json "link.ports" (agentctl link add).
-func (a *Admin) registeredPorts() []link.PortConfig {
-	var c struct {
-		Link struct {
-			Ports []link.PortConfig `json:"ports"`
-		} `json:"link"`
-	}
-	if b, err := os.ReadFile(a.Config); err == nil {
-		_ = json.Unmarshal(b, &c)
-	}
-	return c.Link.Ports
-}
-
-// setRegisteredPorts rewrites config.json "link.ports" with fn's answer.
-func (a *Admin) setRegisteredPorts(fn func([]link.PortConfig) []link.PortConfig) error {
-	return a.editConfig(func(cfg map[string]any) error {
-		ports := fn(a.registeredPortsFrom(cfg))
-		l, _ := cfg["link"].(map[string]any)
-		if l == nil {
-			l = map[string]any{}
-		}
-		l["ports"] = ports
-		cfg["link"] = l
-		return nil
-	})
-}
-
-func (a *Admin) registeredPortsFrom(cfg map[string]any) []link.PortConfig {
-	var out []link.PortConfig
-	l, _ := cfg["link"].(map[string]any)
-	if l == nil {
-		return out
-	}
-	b, _ := json.Marshal(l["ports"])
-	_ = json.Unmarshal(b, &out)
-	return out
 }
 
 // ---- names shown for devices ---------------------------------------------------

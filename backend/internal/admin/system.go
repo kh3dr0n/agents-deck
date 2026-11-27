@@ -14,32 +14,20 @@ import (
 
 	"github.com/brushknight/agents-deck/backend/internal/cpuguard"
 	"github.com/brushknight/agents-deck/backend/internal/devices"
-	"github.com/brushknight/agents-deck/backend/internal/link"
 	"github.com/brushknight/agents-deck/backend/internal/pets"
 	"github.com/brushknight/agents-deck/backend/internal/server"
-	"github.com/brushknight/agents-deck/backend/internal/update"
 )
 
-// System is GET /admin/v1/system: what the tray app's status line shows.
-// Keep the shape: the tray app reads exactly these keys.
+// System is GET /admin/v1/system: the service at a glance.
 type System struct {
 	Version  string    `json:"version"`
 	Platform string    `json:"platform"`
 	Install  string    `json:"install"`
 	Started  time.Time `json:"started"`
-	Boards   struct {
-		Online  int `json:"online"`
-		Total   int `json:"total"`
-		Pending int `json:"pending"`
-	} `json:"boards"`
-	Ports struct {
-		New int `json:"new"`
-	} `json:"ports"`
-	Update struct {
-		State   string `json:"state"`
-		Version string `json:"version"`
-	} `json:"update"`
-	FirmwareUpdates int `json:"firmware_updates"`
+	Devices  struct {
+		Online int `json:"online"`
+		Total  int `json:"total"`
+	} `json:"devices"`
 	// CPU is the CPU guard: how busy the computer is and what is held.
 	// Absent while the guard is off.
 	CPU *cpuguard.State `json:"cpu,omitempty"`
@@ -54,24 +42,11 @@ func (a *Admin) SystemNow() System {
 		if d.State == "revoked" {
 			continue
 		}
-		s.Boards.Total++
-		if d.State == "waiting" {
-			s.Boards.Pending++
-		}
+		s.Devices.Total++
 		if d.Online {
-			s.Boards.Online++
-		}
-		if d.Update != nil && d.Status != nil && (d.Status.State == FwUpdate || d.Status.State == FwLocal) { // not when this build can't install it
-			s.FirmwareUpdates++
+			s.Devices.Online++
 		}
 	}
-	for _, p := range a.portRows() {
-		if p.State == PortNew {
-			s.Ports.New++
-		}
-	}
-	u := a.updaterState()
-	s.Update.State, s.Update.Version = u.State, u.Version
 	if a.Guard != nil {
 		if g, ok := a.Guard.State(); ok {
 			s.CPU = &g
@@ -143,25 +118,13 @@ func (a *Admin) DropCPUOverride(o cpuguard.Override) {
 	}
 }
 
-func (a *Admin) updaterState() update.State {
-	if a.Updater == nil {
-		return update.State{State: update.StateDisabled, Current: a.Version, Install: a.Install,
-			Message: "This service can't update itself."}
-	}
-	return a.Updater.State()
-}
-
 // ---- settings -------------------------------------------------------------------
 
-// Notification and update modes.
+// Notification modes.
 const (
 	NotifyOff       = "off"       // never
 	NotifyAttention = "attention" // when an agent needs you
 	NotifyFinished  = "finished"  // also when one finishes
-
-	UpdatesNotify = "notify" // tell me
-	UpdatesAuto   = "auto"   // install by itself
-	UpdatesOff    = "off"    // never check
 
 	RestoreAsk  = "ask"
 	RestoreAuto = "auto"
@@ -177,9 +140,6 @@ type Settings struct {
 	StartAtLogin *bool  `json:"startAtLogin"`
 	LoginKind    string `json:"loginKind,omitempty"`
 	LoginNote    string `json:"loginNote,omitempty"`
-	// TrayAtLogin: the tray app starts at login too (Linux, when it is
-	// installed); absent where Start when I log in covers only the service.
-	TrayAtLogin *bool `json:"trayAtLogin,omitempty"`
 
 	Notifications string `json:"notifications"` // off | attention | finished
 	Sound         bool   `json:"sound"`
@@ -187,16 +147,15 @@ type Settings struct {
 	Sessions      string `json:"sessions"` // pick | auto: Claude sessions started outside the deck
 	// UsageEverySession: every Claude session reports its usage limits,
 	// through the deck's status line in each account's settings.json.
-	UsageEverySession bool   `json:"usageEverySession"`
-	Updates           string `json:"updates"` // notify | auto | off
-	Pets              bool   `json:"pets"`    // Agent pets: every agent gets a pet that eats its tokens
+	UsageEverySession bool `json:"usageEverySession"`
+	Pets              bool `json:"pets"` // Agent pets: every agent gets a pet that eats its tokens
 	// The pets' levels (config.json "pets": {"firstLevel", "step"}): the
 	// tokens for level 1, and how many times that each level after needs
 	// of the one before.
 	PetFirstLevel int64   `json:"petFirstLevel"`
 	PetStep       float64 `json:"petStep"`
 
-	// Network: paired boards and phones may connect over the network
+	// Network: paired phones may connect over the network
 	// (config.json deviceAddr). NetworkRunning is what this run of the
 	// service does: a change applies when it restarts.
 	Network        bool `json:"network"`
@@ -208,11 +167,6 @@ type Settings struct {
 
 	// CPUGuard: what the deck does when the computer is busy (cpuguard).
 	CPUGuard cpuguard.Setting `json:"cpuGuard"`
-
-	// Wifi is the network boards get on USB. Its password is never sent back.
-	Wifi struct {
-		SSID string `json:"ssid"`
-	} `json:"wifi"`
 
 	CLI CLIState `json:"cli"`
 }
@@ -232,10 +186,6 @@ func (a *Admin) SettingsNow() Settings {
 		on := reg.Registered
 		s.StartAtLogin, s.LoginKind, s.LoginNote = &on, reg.Kind, reg.Note
 	}
-	if a.Tray.Available() {
-		on := a.Tray.Enabled()
-		s.TrayAtLogin = &on
-	}
 	s.Notifications = str(cfg, "notifications", NotifyAttention)
 	s.Sound = boolean(cfg, "sound", false)
 	s.Restore = str(cfg, "restore", RestoreAsk)
@@ -245,16 +195,12 @@ func (a *Admin) SettingsNow() Settings {
 	if s.Sessions = str(cfg, "sessions", SessionsPick); s.Sessions != SessionsAuto {
 		s.Sessions = SessionsPick
 	}
-	s.Updates = str(cfg, "updates", UpdatesNotify)
 	s.UsageEverySession = boolean(cfg, "usageEverySession", false)
 	pc := pets.ConfigOf(cfg["pets"])
 	s.Pets, s.PetFirstLevel, s.PetStep = pc.On, pc.FirstLevel, pc.Step
 	s.CPUGuard = cpuguard.FromConfig(cfg["cpuGuard"])
 	s.Network = str(cfg, "deviceAddr", ":7341") != ""
 	s.NetworkRunning = a.NetworkOn
-	if a.WifiSSID != nil {
-		s.Wifi.SSID = a.WifiSSID()
-	}
 	s.CLI = a.cliState()
 	if a.Devices != nil {
 		s.Magic = a.Devices.Settings().Magic.WithDefaults()
@@ -274,7 +220,6 @@ type SettingsPatch struct {
 	Restore           *string        `json:"restore"`
 	Sessions          *string        `json:"sessions"`
 	UsageEverySession *bool          `json:"usageEverySession"`
-	Updates           *string        `json:"updates"`
 	Pets              *bool          `json:"pets"`
 	PetFirstLevel     *int64         `json:"petFirstLevel"`
 	PetStep           *float64       `json:"petStep"`
@@ -282,14 +227,6 @@ type SettingsPatch struct {
 	Magic             *devices.Magic `json:"magic"` // the whole setting
 	// CPUGuard: the keys given change ({"hold": false}), the others stay.
 	CPUGuard json.RawMessage `json:"cpuGuard"`
-	Wifi     *struct {
-		SSID     string `json:"ssid"`
-		Password string `json:"password"`
-		Forget   bool   `json:"forget"`
-		// Send: also give it now to the boards on USB that follow the
-		// default network.
-		Send bool `json:"send"`
-	} `json:"wifi"`
 }
 
 func oneOf(v string, allowed ...string) bool {
@@ -316,9 +253,6 @@ func (a *Admin) patchSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	case p.Sessions != nil && !oneOf(*p.Sessions, SessionsPick, SessionsAuto):
 		writeErr(w, http.StatusBadRequest, `sessions must be "pick" or "auto"`)
-		return
-	case p.Updates != nil && !oneOf(*p.Updates, UpdatesNotify, UpdatesAuto, UpdatesOff):
-		writeErr(w, http.StatusBadRequest, `updates must be "notify", "auto" or "off"`)
 		return
 	case p.UsageEverySession != nil && a.UsageEverySession == nil:
 		writeErr(w, http.StatusNotImplemented, "reporting usage from every session is not available here")
@@ -354,12 +288,6 @@ func (a *Admin) patchSettings(w http.ResponseWriter, r *http.Request) {
 			a.MagicChanged() // the screens learn their new part (or that it is off)
 		}
 	}
-	if p.Wifi != nil && !p.Wifi.Forget {
-		if err := server.CheckWifi(p.Wifi.SSID, p.Wifi.Password); err != nil {
-			writeErr(w, http.StatusBadRequest, err.Error())
-			return
-		}
-	}
 	var guard *cpuguard.Setting
 	if len(p.CPUGuard) > 0 && string(p.CPUGuard) != "null" {
 		g, err := cpuguard.Patch(cpuguard.FromConfig(a.readConfig()["cpuGuard"]), p.CPUGuard, time.Now())
@@ -384,9 +312,6 @@ func (a *Admin) patchSettings(w http.ResponseWriter, r *http.Request) {
 		}
 		if p.Sessions != nil {
 			cfg["sessions"] = *p.Sessions
-		}
-		if p.Updates != nil {
-			cfg["updates"] = *p.Updates
 		}
 		if p.UsageEverySession != nil {
 			cfg["usageEverySession"] = *p.UsageEverySession
@@ -430,27 +355,6 @@ func (a *Admin) patchSettings(w http.ResponseWriter, r *http.Request) {
 			res["message"] = "Some Claude settings couldn't be changed: " + err.Error()
 		}
 	}
-	if p.Wifi != nil {
-		if a.WifiDefault == nil {
-			writeErr(w, http.StatusServiceUnavailable, "Deck Link is off, so boards can't be given Wi-Fi here")
-			return
-		}
-		// The password goes to the OS secret store and to boards over USB;
-		// it is never logged, audited or sent back.
-		if err := a.WifiDefault(p.Wifi.SSID, p.Wifi.Password, p.Wifi.Forget); err != nil {
-			writeErr(w, http.StatusInternalServerError, err.Error())
-			return
-		}
-		if p.Wifi.Send && !p.Wifi.Forget {
-			res["sent"] = a.sendDefaultToUSB()
-		}
-	}
-	if p.StartAtLogin != nil && a.Tray.Available() {
-		if err := a.Tray.Set(*p.StartAtLogin); err != nil {
-			writeErr(w, http.StatusInternalServerError, "the tray app's autostart entry: "+err.Error())
-			return
-		}
-	}
 	if p.StartAtLogin != nil {
 		reg := a.Login.Registration()
 		if *p.StartAtLogin != reg.Registered || (*p.StartAtLogin && reg.Note != "") {
@@ -459,7 +363,7 @@ func (a *Admin) patchSettings(w http.ResponseWriter, r *http.Request) {
 				res["message"] = "The service now starts when you log in. It restarts to apply this."
 				a.later(func() error { return a.Login.Install(io.Discard) })
 			} else {
-				res["message"] = "The service no longer starts when you log in. It stops now: start it again from the app or with agentctl serve."
+				res["message"] = "The service no longer starts when you log in. It stops now: start it again with brew services start agents-deck or agentctl serve."
 				a.later(func() error { return a.Login.Uninstall(io.Discard) })
 			}
 		}
@@ -480,27 +384,6 @@ func (a *Admin) later(fn func() error) {
 			log.Printf("settings: %v", err)
 		}
 	}()
-}
-
-// sendDefaultToUSB gives the default network to every board on USB or Bluetooth that
-// follows it (not one given its own network). It returns the board names.
-func (a *Admin) sendDefaultToUSB() []string {
-	sent := []string{}
-	if a.SendDefault == nil || a.Links == nil {
-		return sent
-	}
-	for _, l := range a.Links() {
-		if (l.Transport != link.OverSerial && l.Transport != link.OverBLE) || !l.Approved { // in hand: never over Wi-Fi
-			continue
-		}
-		if d, ok := a.Devices.Get(l.Board); ok && d.WifiOwn {
-			continue
-		}
-		if code, _ := a.SendDefault(l.Board); code < 300 {
-			sent = append(sent, l.Board)
-		}
-	}
-	return sent
 }
 
 // restart: POST /admin/v1/restart, through what starts it at login.

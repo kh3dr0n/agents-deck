@@ -4,18 +4,11 @@ One Go daemon (`agentctl serve`) owns all agent state. Clients:
 
 | client | transport | auth |
 |---|---|---|
-| desk panel (Flutter, 720×720), later a phone app | HTTPS on the network, `:7341`, **TLS 1.3 only** | a **client certificate per device**, signed by the deck's CA; scope view, act or admin |
+| an app or panel with its own key | HTTPS on the network, `:7341`, **TLS 1.3 only** | a **client certificate per device**, signed by the deck's CA; scope view, act or admin |
 | a phone's browser (this fork) | HTTPS on the network, `:7341`, TLS 1.3 | a token in a Secure, HttpOnly, SameSite=Strict cookie, from the one-time code of `agentctl pair` ([below](#browsers-on-the-network-this-fork)); scope view, act or admin |
 | web UI (served by the daemon) | HTTP on `127.0.0.1:7340` only | HttpOnly SameSite=Strict cookie set by a one-time login URL from `agentctl web` |
-| menu bar app, Claude Code hooks, `agentctl` CLI | unix socket `~/.local/share/agents-terminal/agentd.sock` (0600); on Windows `%LOCALAPPDATA%\agents-deck\agentd.sock` (Windows 10 1803 and later have unix sockets) | filesystem permissions: your user (on Windows, the folder under your profile is private to you) |
+| Claude Code hooks, `agentctl` CLI | unix socket `~/.local/share/agents-terminal/agentd.sock` (0600); on Windows `%LOCALAPPDATA%\agents-deck\agentd.sock` (Windows 10 1803 and later have unix sockets) | filesystem permissions: your user (on Windows, the folder under your profile is private to you) |
 | MCP clients (an orchestrating agent such as Claude Code), [mcp.md](mcp.md) | `POST /mcp` on `127.0.0.1:7340` (Streamable HTTP), or `agentctl mcp` (stdio) through the unix socket (`POST /local/mcp`) | an **MCP token** (`Authorization: Bearer adk_…`) on both: made in Settings, MCP, kept only as a SHA-256 hash; scope view, act or admin |
-| ESP32 boards (Deck Link) | USB serial, see [link/protocol.md](link/protocol.md) | approved once per board (at once when plugged into a registered USB port, unless turned off); scope view, act or admin |
-| ESP32 boards over Bluetooth | Bluetooth LE: the same Deck Link frames as a byte stream through the Deck Link GATT service, run by a small helper next to `agentctl` (`deck-ble` on macOS, [clients/ble](../clients/ble/README.md)) | added by you (`agentctl bluetooth add`), paired with the 6-digit passkey shown on the board's own screen and bonded; then the same device, scope and audit log as on USB |
-| ESP32 boards on Wi-Fi | `GET /v1/link` with `Upgrade: deck-link` on the network listener (`:7341`, TLS 1.3): the connection becomes a Deck Link stream ([pairing and Wi-Fi](link/protocol.md#pairing-and-wi-fi)) | the board's client certificate, issued over USB to an approved board; the same device, scope and audit log as on USB |
-
-Bluetooth is a third way for a board to reach the deck, beside USB and Wi-Fi, with the same device,
-scope, audit and revocation model: a board on it is a device you approved, never one approved on
-sight ([Boards over Bluetooth](#devices-and-security)).
 
 Every listener serves the same `/v1` API. Nothing listens on the network without TLS and a device certificate.
 The MCP endpoint is served only on the loopback dashboard (`POST /mcp`) and the unix socket (`POST
@@ -311,124 +304,6 @@ belong to an active device in `devices.json`; a revoked device fails the handsha
 
 A request beyond the device's scope gets `403` with the command that would raise it.
 
-**Boards on USB.** The daemon opens only the serial ports you registered (`agentctl link add`). A new
-board that says `Hello` on one of them is approved at once with scope `act`: plugging a board into
-this Mac, on a port you registered, is treated as your consent. It is audited (`"action": "approve",
-"detail": "approved automatically over USB on /dev/cu.usbmodem…, scope act"`). `admin` is only ever
-given by hand (`agentctl devices scope`). It never happens over Wi-Fi, on the network listener, over Bluetooth
-(a board there is approved when you add it, below) or for `agentctl link sim`, and a revoked board stays revoked until `agentctl devices approve`. Turn it off
-with `agentctl devices auto-approve usb off` (new boards then wait for `agentctl devices approve`), or
-give new boards `view` with `--scope view`; the setting lives next to `devices.json`
-(`devices-settings.json`) and `agentctl devices` shows it.
-
-**Boards on Wi-Fi.** A Deck Link board is paired over USB serial (or over Bluetooth, below): once it is approved, it sends a
-certificate request for a key it made on the chip, and the deck signs it and records it on the board's
-own entry (`CertRequest`/`CertIssued`, [link/protocol.md](link/protocol.md#pairing-and-wi-fi)). Over
-Wi-Fi it connects to this listener with that certificate and opens `GET /v1/link` (`Upgrade:
-deck-link`), a transport rather than an API call: the connection carries Deck Link frames, its
-commands go through the same scope check and audit log under the board's name, its `Hello` must carry
-the board id the certificate was issued to, and revoking the board ends the session and fails its
-next handshake (the certificate is dropped for good; approved again, the board pairs again over USB).
-Wi-Fi passwords never go through `/v1`: `agentctl link wifi` hands them to the daemon on the unix
-socket (`POST /local/link/wifi`), which passes them to a board connected over USB or Bluetooth right
-now and keeps nothing. The one exception is the default network (`agentctl link wifi --default --ssid NAME`, `POST
-/local/link/wifi-default`): its password is kept in the macOS Keychain (`dev.agents-deck`, item
-`wifi-default`; a 0600 file under `keys/` elsewhere), and the deck sends it, over USB or a paired
-Bluetooth link (never over Wi-Fi), to every approved board that is paired and lacks it, once per
-connection, unless the board was given its own network. It is never logged or audited (`"action": "wifi default set"` without the network or password).
-
-**Boards over Bluetooth.** The rule, never weaker than this:
-
-> Nothing over Bluetooth without an encrypted link from LE Secure Connections pairing with a passkey
-> the board shows on its own screen, and a bond. Seeing the passkey proves the person is looking at
-> that board, as a USB cable proves it is plugged in. A BLE board is still a device with a name, a
-> scope and an audit trail, approved by the person (never automatically on first sight), and
-> revocable. Wi-Fi keeps TLS 1.3 and the device certificate, unchanged.
-
-In practice:
-
-- A board seen over Bluetooth is never connected to or approved on sight. `agentctl bluetooth scan`
-  lists boards nearby from what they advertise and their Info characteristic (board, board id,
-  firmware, whether it is in setup; readable without pairing, so it is a claim, not a proof).
-  `agentctl bluetooth add <name>` (`POST /admin/v1/bluetooth/boards/{id}/add`) connects; the board's
-  RX and TX characteristics need an authenticated, encrypted link, so the computer pairs: the board
-  shows a 6-digit code and you type it into the window the computer opens. The deck never sees the
-  code.
-- The binding rests on what the encrypted link proves, never on the advertisement or the Info read
-  without encryption. Once TX is on (the link is encrypted and authenticated), the helper reads Info
-  again over it: its board id must be the one the scan showed. Then:
-  - a board with no other link says `Hello` over Bluetooth, with that board id, or it is refused;
-  - a board with a live session on USB, or on Wi-Fi with its device certificate, carries its session
-    there and says no `Hello` over Bluetooth: that session must report the secure central
-    (`NetStatus.ble` `CONNECTED`) after the add began. A `Hello` over Bluetooth from such a board is
-    refused while it is being added. The board keeps the new link for 20 s for this, then lets it go;
-    Bluetooth stands by.
-
-  Then the board is approved with scope `act` (or `view`; never `admin`, which is given by hand),
-  bound to this computer's identifier for it, and audited (`"action": "approve", "detail": "added over
-  Bluetooth with the passkey on its screen, scope act"` and `"bluetooth add <name>"`, whose detail says
-  what confirmed it). A revoked board is refused until `agentctl devices approve`.
-- A board this computer is still paired with (an add that failed after the code was typed) is added
-  the same way with no code: the computer encrypts with the bond it holds, which came from the passkey.
-- After that it is a device like any other: same scope check, audit log, `agentctl devices`. Its
-  later links must say `Hello` with the same board id. Revoking it ends its Bluetooth link and forgets
-  it; approved again, it is added again with a new passkey.
-- A board over Bluetooth is in your hands as on USB: it may be given Wi-Fi credentials (yours, or the
-  default network) and paired for Wi-Fi over that link. Pairing (`CertRequest`) and credentials
-  (`WifiConfig`) go only over USB or an encrypted, bonded Bluetooth link, never over Wi-Fi. A board
-  whose `NetStatus` names another transport than the link it came over gets neither on that link.
-  Firmware is never sent over Bluetooth: an update needs Wi-Fi or the cable.
-- The helper (`deck-ble`) only carries bytes between the service and the radio. It stores no
-  credentials, keys or passkeys and never sees the code: the operating system pairs and keeps the
-  bond.
-- A board with no bond advertises as connectable for anyone (it is in setup); it asks for no code
-  until the computer asks for RX or TX, so scanning never pops up a pairing window. A bonded board
-  keeps advertising (less often while another uplink carries it) so this computer can always reach it
-  again, accepts only its bonded computer, and goes back to setup only from its own screen.
-
-Known limits, plainly:
-
-- **The service can't check the encryption.** macOS doesn't tell a program whether a Bluetooth link is
-  encrypted, how it was paired or whether a bond exists (a successful TX subscription is the only
-  sign; see [clients/ble](../clients/ble/README.md)). So the rule is enforced by the board's firmware:
-  it refuses RX and TX on any link that isn't encrypted and authenticated with a passkey, and undoes a
-  pairing that ended without one.
-- **A stranger can hold the connection for a while.** A board takes one Bluetooth connection at a
-  time. Anyone in range can connect to a bonded board; it drops a connection that hasn't encrypted with
-  its bond's keys within 10 s, so a stranger can keep it busy for up to 10 s at a time (and again).
-- **Bond keys sit in plain flash.** The board keeps its bond (and its Wi-Fi certificate and password)
-  in NVS, which is not encrypted unless flash encryption is turned on: someone holding the board can
-  read them. Revoke a lost board, and put it back in setup from its screen.
-- The board's advertised name and Info are public: anyone nearby can see that a board is there, which
-  board it is and which firmware it runs.
-
-The bond lives in the operating system's Bluetooth settings, not in the deck's data folder. When a
-board forgot this computer (put back in setup), the Boards page and `agentctl bluetooth` say so: remove
-the board in System Settings, Bluetooth, then add it again.
-
-**One session per board.** A board may reach the deck over USB, Wi-Fi and Bluetooth at once; the deck
-runs one Deck Link session for it. USB always comes first (a cable is in your hands, and the board
-quiets its radios while a deck answers there). Between the radios, the board's uplink preference
-decides, with the same meaning the board gives it: `auto` (USB, else Wi-Fi, else Bluetooth), `wifi`
-(USB, else Wi-Fi; Bluetooth only while the board isn't paired for Wi-Fi yet, to set it up) or `ble` (USB,
-else Bluetooth; Wi-Fi isn't used). Set it with `agentctl devices uplink <name> auto|wifi|ble` or on
-the Settings page; it is kept in `devices.json`, and the deck sends it to the board in `LinkConfig`
-(over whatever link the board is on) when the board's `NetStatus` shows another one, so the board
-picks its radio the same way ([Uplinks](link/protocol.md#uplinks)). When a better uplink says `Hello`,
-the session on the worse one ends; a session that has heard nothing from its board for two pings
-(10 s) doesn't count, since the board has left it. Bluetooth isn't connected while a better uplink is
-in use, and comes back by itself when it is the best one left.
-
-**Firmware updates over Wi-Fi.** A board on Wi-Fi is updated through the same listener and the same
-certificate: the deck sends it `FirmwareOffer` over its Deck Link session (never automatically: you
-start it), and the board downloads the image from `GET /v1/firmware/{board}/{version}` with its
-certificate. Only Deck Link boards may download, only images for their own kind of board, each request
-is audited (with the byte range), and a board revoked mid-download is cut off. The board checks the
-image's SHA-256 from the offer before it restarts into it, and goes back to its old firmware if the new
-one doesn't reach the deck. A board on USB is updated over the cable instead. Until the Settings page
-has a button for it, `agentctl link update <board> --image FILE --board B --version V` starts one with an
-image file from the Mac (`POST /local/link/firmware` on the unix socket, audited as `firmware <board>`).
-
 **Browsers on the network (this fork).** A browser can't present a certificate it made itself, so a
 phone's browser pairs with the same one-time code instead: `POST /v1/pair/browser {"code"}` (no client
 certificate; `Origin` must be the page's own) answers `{"name", "scope"}` and sets the cookie
@@ -561,24 +436,21 @@ or reach it (on NixOS, `networking.firewall.allowedTCPPorts = [ 7341 ];`).
 
 ## Management API (`/admin/v1`)
 
-The calls the Settings page, the tray app and `agentctl` use to run this computer's deck: settings,
-boards, USB ports and flashing, updates and diagnostics.
+The calls the Settings page and `agentctl` use to run this computer's deck: settings, devices,
+projects, MCP tokens and diagnostics.
 
 **Where it is served.** On the unix socket, and on the loopback dashboard (`127.0.0.1:7340`) behind
 the same session cookie, `Host` check and `Origin` check as `/v1`. **Never on the network listener**:
 `:7341` answers 404 to every `/admin/` path, whatever the device's certificate or scope
-(`TestAdminNeverOnNetwork`). No board or phone can change settings, flash, update or read diagnostics.
+(`TestAdminNeverOnNetwork`). No phone can change settings or read diagnostics.
 
-**No Deck Link counterpart, by design.** Boards never manage the computer, so none of these calls has
-a `link.proto` command. They sit in their own table below, with paths that start with `/admin/v1`,
-so the parity test (`TestEndpointParity`, which reads the `/v1` table above) is untouched; the
-admin package checks this table against its own routes (`TestDocsListEveryCall`).
+The admin package checks this table against its own routes (`TestDocsListEveryCall`).
 
 | method | admin path | body | result |
 |---|---|---|---|
-| GET | `/admin/v1/system` | – | `{"version", "platform", "install", "started", "boards": {"online", "total", "pending"}, "ports": {"new"}, "update": {"state", "version"}, "firmware_updates", "cpu"}`: the tray app's status line. `cpu` is the CPU guard, absent while it is off: `{"available", "why", "percent", "busy", "since", "limit", "limitFrom", "block", "until", "next", "by", "setAt", "scheduled", "for", "hold", "held", "released", "peak": {"percent", "at"}, "slowed", "slowedByYou"}`. `limit` is the limit in use now and `limitFrom` where it comes from: `limit` (the plain limit), `schedule` (a block of the schedule, named in `block`, `"Mon 09:00-18:00"`) or `override` (a limit picked by hand, by `by` at `setAt`); `until` is when it next changes by itself and `next` the limit then (both absent when it doesn't); `scheduled` while the schedule is on. `percent` is the whole computer's CPU over the last minute (100: every core busy); `busy` once the average over `for` is over `limit`, until the last minute's average is 10 points under it; `since` is when the CPU went over; `hold` while queued prompts are held (starting agents never is) (busy, Hold on, not released); `held` the queued prompts waiting for it; `released` after Send them now, until the computer is calm; `peak` the busiest minute today; `slowed` the ids of the agents in background mode (`[]` for none), `slowedByYou` those of them slowed with Slow it rather than by the guard. `available` is false, with `why`, where the CPU can't be read: the guard then never holds anything |
+| GET | `/admin/v1/system` | – | `{"version", "platform", "install", "started", "devices": {"online", "total"}, "cpu"}`: `install` is `brew` or `""` |
 | GET | `/admin/v1/settings` | – | every setting as one document: `startAtLogin` (`null` where there is none), `trayAtLogin` (Linux, when the tray app is installed), `notifications` (`off`, `attention`, `finished`), `sound`, `restore` (`ask`, `auto`), `updates` (`notify`, `auto`, `off`), `usageEverySession` (off by default: with it on, the deck's status line is in every Claude account's own `settings.json`, so sessions started outside the deck report their usage limits too; the status line it replaced is kept and still runs, and turning it off puts it back; a `settings.json` that changed can't be read is left alone and named in `message`), `pets` (Agent pets, on unless turned off), `network`, `networkRunning`, `wifi.ssid`, `cli`, `cpuGuard` (`{"on", "limit", "for", "hold", "slow", "schedule", "override"}`, default `{"on": true, "limit": 80, "for": "2m", "hold": true, "slow": true, "schedule": {"on": false, "blocks": []}}`; `limit` 60 to 95, `for` `1m`, `2m` or `5m`; `slow`: while busy, the heaviest agent goes in background mode, macOS only; see `/admin/v1/cpu/slow/{id}`. `schedule.blocks` (at most 50) are `{"days": ["mon", …, "sun"], "from": "09:00", "to": "18:00", "limit": 60}`: other limits for parts of the week, on the computer's local clock, repeating every week; times on the half hour (`to` may be `"24:00"`), a `to` before `from` runs past midnight, limits 60 to 95 in fives, no two blocks covering the same time; `limit` is the limit for the rest of the week. `override` is `{"limit", "until", "by", "at"}`: a limit picked by hand, in use until `until`, then the schedule again; absent when there is none. The limit in use: an override not over yet, else the block covering now, else `limit`; looked at every minute) |
-| PATCH | `/admin/v1/settings` | any of those keys; `"wifi": {"ssid", "password", "send"}` or `{"forget": true}`; `cpuGuard` with only the keys that change | `{"settings", "message", "restartNeeded", "sent"}`. A new `cpuGuard` applies at once. With the schedule on, `cpuGuard.limit` alone is a limit picked by hand (an override by `Settings` until the schedule's next change); with `schedule` in the same patch it is the limit for the rest of the week. `"override": {"limit", "until", "by"}` picks one directly (`until` at most a week ahead; without it, the schedule's next change, or the plain limit while the schedule is off); `"override": null` is Back to schedule; turning the schedule off ends an override. A refused schedule answers `400` with what is wrong, naming the blocks that overlap. The Wi-Fi password goes to the OS secret store and to boards on USB or Bluetooth; it is never returned, logged or audited. Start at login registers or removes the service (and the Linux tray app's autostart entry) after answering, since that restarts or stops the service |
+| PATCH | `/admin/v1/settings` | any of those keys; `cpuGuard` with only the keys that change | `{"settings", "message", "restartNeeded", "sent"}`. A new `cpuGuard` applies at once. With the schedule on, `cpuGuard.limit` alone is a limit picked by hand (an override by `Settings` until the schedule's next change); with `schedule` in the same patch it is the limit for the rest of the week. `"override": {"limit", "until", "by"}` picks one directly (`until` at most a week ahead; without it, the schedule's next change, or the plain limit while the schedule is off); `"override": null` is Back to schedule; turning the schedule off ends an override. A refused schedule answers `400` with what is wrong, naming the blocks that overlap. The Wi-Fi password goes to the OS secret store and to boards on USB or Bluetooth; it is never returned, logged or audited. Start at login registers or removes the service (and the Linux tray app's autostart entry) after answering, since that restarts or stops the service |
 | POST | `/admin/v1/restart` | – | `202`: restarts the service through what starts it at login |
 | POST | `/admin/v1/cli` | `{"installed": true\|false}` | adds or removes `~/.local/bin/agentctl` (a link to this agentctl; never a file it didn't make) |
 | POST | `/admin/v1/open-data-folder` | – | `204`: shows the data folder in the file manager on this computer |
@@ -589,30 +461,13 @@ admin package checks this table against its own routes (`TestDocsListEveryCall`)
 | POST | `/admin/v1/projects` | `{"name", "folders", "tool", "account", "hat"}` (`"folder"` alone: one folder) | the project as kept. Repeated folders are dropped. `400` for an empty or long name (40 characters), no folder or more than 20, a folder that isn't a full path to a folder on this computer (`~/` is allowed), an unknown tool, account or hat; `409` for a name that is taken (names compare without case), or a folder another project has already (the error names it; `~/` and the full path are the same folder). A folder inside another project's folder is fine: its agents are the deeper project's |
 | GET | `/admin/v1/projects/{name}/today` | `{name}` is the project's name (any case) or id | `{"project": {"id", "name"}, "since", "folders": [{"folder", "path", "agents": [{"id", "name", "status", "worktree"}], "activeMin"}]}`: the project's day so far. `since` is midnight on this computer's clock. A folder per project folder, in the project's order (`folder` as written, `path` in full), with the agents working in it now, in the deck's order: the agents whose project folder it is (the deepest wins, as on `/v1`). `worktree` is the git worktree inside the folder an agent works in, relative to it (omitted for the folder's own checkout). `activeMin` is the minutes the folder's agents spent `running` today, agents removed today included, from the status changes the service saw (it reads no transcripts). `404` for an unknown project |
 | POST | `/admin/v1/projects/{name}/{action}` | `{name}` is the project's name or id. `update` the whole project (it may change its name, not its id; refused like adding it, `409` for a folder another project has); `remove`; `start` `{"prompt", "tool", "account", "folder"}` | `update`: the project; `remove`: `204`; `start`: `202` `{"id", "project", "folder", "tool", "prompted"}`: starts an agent in the project's first folder (`folder` picks another of its folders; `400` for one that isn't) with the project's tool and account (`tool` and `account` pick others for this agent), titled with the project's name, and sends `prompt` once it is ready. `503` where agents can't be started |
-| GET | `/admin/v1/devices` | – | `{"devices": [{"id", "name", "kind", "scope", "state", "online", "connection", "port", "type", "board", "model", "firmware", "wifi", "update": {"version", "how", "ready", "note", "source"}, "job", "uplinkPref", "uplinks": [{"via", "state", "detail"}], "bluetooth", "hasBluetooth", "bleState", "boardUplink", "uplinkNote", "chip", "status": {"state", "text", "latest", "how", "ready", "note", "source"}, "fileVia", "fileNote"}], "latest", "releaseKey", "ota", "catalogError"}`. `status` is a board's one line about updates: `state` `update` (a newer release this build can install; `how` `usb`, `wifi`, `bluetooth` or `unplugged`, `ready` when it can be installed now, else `note` says why), `local` (a build made on this computer, in `firmware-builds`, newer than what the board runs and than a release this build can install, with or without a release key; `how`, `ready` and `note` as for `update`: `usb` writes its full image, `wifi` sends its app image, so a build without one is not `ready` on Wi-Fi), `current`, `newer` (it runs something newer than the latest release, such as a development build), `own` (a version that isn't a release's), `nokey` (a newer release, but this build has no release key), `error` (the release list couldn't be read; `text` says why), `unlisted`, `unknown` or `checking`; versions compare by semver precedence (`0.2.0-dev.4` < `0.2.0-dev.10` < `0.2.0`); `source` says where `latest` comes from, `release` or `local`. `fileVia` lists how a firmware file picked on this computer would reach the board now (`usb`, `wifi`), `fileNote` why it can't. `connection` is the uplink in use (`usb`, `wifi`, `bluetooth`, `network`); `uplinks` lists every way a board reaches the computer now (`via` `usb`, `wifi`, `bluetooth`; `state` `in use`, `standing by` (another uplink is in use), `connecting` (waiting for it to come in range; `detail` says why the last try failed), `not used` (its preference), `not connected` (Wi-Fi, for a board paired for it), `off`); `bluetooth` is true for a board added over Bluetooth here; `hasBluetooth` for a board whose firmware has it. `bleState` (`not supported`, `in setup`, `paired`, `connected`) and `boardUplink` (`auto`, `wifi`, `ble`) are what the board says in `NetStatus`; `uplinkNote` says what went wrong sending it its preference |
-| POST | `/admin/v1/devices/{id}/{action}` | `approve`, `revoke`, `remove`; `scope` `{"scope"}`; `rename` `{"name"}`; `wifi` `{"ssid", "password"}`, `{"forget": true}` or `{"useDefault": true}`; `update` `{"version", "source"}`; `uplink` `{"uplink": "auto"\|"wifi"\|"ble"}` | `204`, or for `wifi` `{"sent", "message"}`, for `update` `202` and a job. `rename` changes the name Settings and `agentctl` show; the id stays. `update` flashes a board on USB through its registered port and offers a board on Wi-Fi the update over the air; a board only on Bluetooth gets `409`. `source` `local` installs a build made on this computer (`version` empty: the newest for the board), checked again first (`409` when its files no longer match its manifest, or on Wi-Fi without an app image); `release` a release's; empty, whichever the board's `status` offers. `uplink` `ble` needs the board added over Bluetooth first |
-| POST | `/admin/v1/devices/{id}/firmware-file` | the file itself (`application/octet-stream`, at most 32 MB); `X-File-Name` names it | a firmware file picked on this computer, read before anything goes to the board: `{"file", "name", "size", "sha256", "kind", "chip", "version", "project", "via", "board", "chipChecked", "device"}`. `kind` `app` (an app image, sent over Wi-Fi) or `full` (bootloader, partition table and app, written at `0x0` over USB); `via` is how it would be installed; `version` is the app's own when it reads as one. `400` for a file that isn't an ESP32 image, is for another chip than the board's, is the wrong kind for how the board is connected, or an app image bigger than an app slot; `413` over 32 MB; `409` when the board isn't on USB or Wi-Fi. Kept an hour for the install |
-| POST | `/admin/v1/devices/{id}/install-file` | `{"file", "version"}` (`version` when the file doesn't say one: what the firmware reports) | `202` and a job (`kind` `board-update`, `file` the file's name): over Wi-Fi the board is offered the file as that version, as `agentctl link update --image` does; over USB the flasher writes it at `0x0`, as `agentctl flash` does. The file isn't checked against a release signature (it is the owner's choice on this computer, also in a build without a release key); the board checks what it always checks. `409` while the board updates or when it isn't connected that way any more |
+| GET | `/admin/v1/devices` | – | `{"devices": [{"id", "name", "kind", "scope", "state", "online", "connection", "lastSeen", "created"}]}`: kind `browser`, `network` or `node` |
+| POST | `/admin/v1/devices/{id}/{action}` | `revoke`, `remove`; `scope` `{"scope"}`; `rename` `{"name"}` | `204`; `404` for no such device or action |
 | POST | `/admin/v1/pair` | `{"name", "scope"}` | a one-time pairing code, as `agentctl pair` gives |
-| GET | `/admin/v1/ports` | – | `{"ports": [{"id", "path", "vid", "pid", "likely", "state", "registered", "device", "job"}]}`, states `new`, `registered`, `connected`, `busy`, `flashing`, `unplugged`, `ignored`, `other`. Listed from the system's USB ids: **no port is opened to list it** |
-| POST | `/admin/v1/ports/{id}/{action}` | `register`; `identify`; `flash` `{"board", "version", "source"}`; `forget`; `borrow` `{"seconds"}`; `return` | `register` is "yes, it's mine" (`config.json` `link.ports`). `identify` and `flash` answer `403` until the port is registered. `identify` answers from the board's Deck Link session when one is live, else borrows the port from the Deck Link manager and asks the ROM bootloader: `{"source", "chip", "flashSize", "candidates", "local"}` (`local`: the newest builds made on this computer that fit the chip and flash, or the board's own). `flash` with `"source": "local"` writes the full image of a build made on this computer at `0x0`, checked again first, and only on a board whose chip is known (identify, or the agents deck firmware on it) and matches; otherwise `flash` downloads and checks the image, borrows the port, writes it at the manifest's offset and hands the port back so the board pairs: `202` and a job; one at a time per port. `forget` stops using a registered port, or marks a new one "not mine". `borrow` lends a registered port to another program on this computer (`agentctl flash` opens it itself): the deck closes it (`204` once closed, `409` while the service uses it) and opens it again on `return` or after `seconds` (at most 30 minutes, the default) |
-| POST | `/admin/v1/ports/{id}/firmware-file` | the file itself (`application/octet-stream`, at most 32 MB); `X-File-Name` names it | a firmware file picked on this computer for a board with no agents deck firmware yet, read before anything goes to the board; the same answer as the device call, with `port` set, `device` empty and `via` `usb`. Only a full image is taken (bootloader at the chip's bootloader offset, partition table at `0x8000`, app), checked against the chip the port's bootloader answered at `identify`: its chip, and a flash size the board has. `400` for an app image (it only starts where a bootloader and a partition table already are, and the bootloader can't say whether they are), another chip, or an image bigger than the board's flash or built for more; `409` before `identify`, when another USB device is on the port since, while it is written to, or when the board runs agents deck (use the device call); `413` over 32 MB. Kept an hour for the install |
-| POST | `/admin/v1/ports/{id}/install-file` | `{"file"}` | `202` and a job (`kind` `flash`, `file` the file's name, `port`): borrows the port, writes the file at `0x0` and hands the port back so the board pairs. Not checked against a release signature (also in a build without a release key); `404` for a file picked for another port or no longer here, `409` as for `firmware-file` |
-| GET | `/admin/v1/bluetooth` | – | `{"available", "why", "helper", "radio", "scanning", "restarts", "lastError"}`: `helper` is `none` (this computer has no Bluetooth helper: "Bluetooth isn't available on this computer yet"), `starting`, `running` or `restarting`; `radio` is `on`, `off`, `unauthorized` (not allowed in the system's privacy settings), `unsupported`, `resetting` |
-| POST | `/admin/v1/bluetooth/scan` | `{"on": true\|false}` (on when left out) | `204`; `503` with `why` when Bluetooth isn't available. Starting a scan forgets the boards seen before |
-| GET | `/admin/v1/bluetooth/boards` | – | `{"boards": [{"id", "name", "rssi", "board", "model", "boardId", "firmware", "setup", "device", "added"}], "scanning", "available", "why"}`: the boards seen since the scan started, strongest first. `setup`: not bonded, ready to be added; `device`: already one of your devices; `added`: added over Bluetooth here |
-| POST | `/admin/v1/bluetooth/boards/{id}/add` | `{"scope": "view"\|"act"}` (the setting for new boards when left out) | `202` and a job (`kind` `bluetooth-add`): stages `connect`, `passkey` (only for a board in setup: "Type the code shown on deck-1a2b3c into the window this computer opens.", sent once the helper is connected and has asked for TX, which is when the computer opens its window), `connected` (the link is encrypted; the deck checks with the board), `done` with `device`; or `failed` with the reason (wrong code or cancelled, the code not typed in time, the board dropped the link, refused by a board paired with another computer, timed out connecting, not confirmed by the board's USB or Wi-Fi session, another board's `Hello`, revoked) |
-| GET | `/admin/v1/firmware` | – | the latest release's boards: `{"version", "boards": [{"board", "name", "chip", "types", "usb", "flash_size", "wifi", "ota", "picture", "version"}], "releaseKey"}` |
-| GET | `/admin/v1/firmware/builds` | – | firmware built on this computer, in the data folder's `firmware-builds`: `{"dir", "builds": [{"board", "name", "chip", "types", "file", "size", "sha256", "flash_size", "ota", "wifi", "version", "added"}], "skipped"}`, by board and newest version first; `skipped` says which manifests in the folder were left out and why (a file missing, a size that doesn't match). Read from the folder, never from the network |
-| POST | `/admin/v1/firmware/builds` | `multipart/form-data`: `manifest` (the board's `agents-deck-<board>-<version>.manifest.json` as the release script writes it, its `agents_deck` part, or its entry in `firmware-manifest.json`), `full` (`.bin`), `app` (`.app.bin`, when the manifest lists one); at most 66 MB | `200` and the build, kept in `firmware-builds` (one of the same board and version is replaced), as `agentctl firmware add` sends it. `400` unless every check passes: the board is a folder name and the version a semver of at most 23 characters, the manifest's file names are `agents-deck-<board>-<version>.bin` and `.app.bin` and its offset `0x0`, each image has the size and SHA-256 the manifest says, the full image is a full image and the app image an app image (the same reading as `firmware-file`), both for the manifest's chip, the full image for its flash size. `413` over the limit. Names in the folder come only from a manifest that passed these checks |
-| DELETE | `/admin/v1/firmware/builds/{board}/{version}` | – | `{"removed": [versions]}`: removes a build made on this computer; `version` `all` removes every build of the board. `404` when there is none; board and version must be names as above |
 | GET | `/admin/v1/jobs` | – | `{"jobs": […]}`, newest first (kept in memory, the last 50) |
 | GET | `/admin/v1/jobs/{id}` | – | `{"id", "kind": "flash"\|"board-update"\|"app-update"\|"bluetooth-add", "state": "running"\|"done"\|"failed"\|"cancelled", "percent", "stage", "message", "error", "bootHelp", "steps", "done", "total", "file", "source"}` (`source` `local`: a build made on this computer) |
 | POST | `/admin/v1/jobs/{id}/cancel` | – | `202` |
 | GET | `/admin/v1/events` | – | Server-Sent Events: `job` (a Job, on every change) and `system` (as `GET /admin/v1/system`, every 10 seconds and after a job ends) |
-| GET | `/admin/v1/update` | – | the updater's state (`state`, `current`, `version`, `notes`, `message`, `install`) plus `mode`, `checked`, `releaseKey`, `job` |
-| POST | `/admin/v1/update/check` | – | reads the latest release now, then downloads it in the background so it is ready |
-| POST | `/admin/v1/update/apply` | – | `202` and a job: download if needed, then install; the service and the app restart |
 | GET | `/admin/v1/mcp` | – | `{"tokens": [{"name", "scope", "created", "lastUsed", "revoked"}], "url", "agentctl"}`: the MCP tokens (never their secrets or hashes), the HTTP endpoint (`http://127.0.0.1:7340/mcp`) and the agentctl the stdio transport runs |
 | POST | `/admin/v1/mcp/tokens` | `{"name", "scope"}` (`scope` `act` when left out) | `{"token", "name", "scope", "url", "commands": {"http", "stdio"}}`: a new token, `adk_` and 64 hex digits, returned this once (only its SHA-256 is kept), with the `claude mcp add` commands for both transports. `400` for a bad name or scope, or an active token of the same name |
 | POST | `/admin/v1/mcp/tokens/{name}/{action}` | `revoke` or `remove` | `204`: `revoke` stops the token at once (it stays listed, revoked; its hash is dropped); `remove` forgets it. `404` for no such token |
@@ -622,25 +477,7 @@ admin package checks this table against its own routes (`TestDocsListEveryCall`)
 | POST | `/admin/v1/cpu/slow/{id}` | – | Slow it: while the computer is busy, puts every process on the agent's terminal in macOS background mode (`PRIO_DARWIN_BG`, as `taskpolicy -b`: efficiency cores, slower disk), and again every 30 s for the processes it starts, until the computer is calm, Full speed, the agent ends or the service stops. With `cpuGuard.slow` on, the guard does the same by itself on entering busy for the heaviest agent using at least 5% of the CPU, then one more each `for` the computer stays busy, 3 at most per busy spell. Never the deck's own processes or any other program, never a nice value, a stop or a kill. Only agents whose terminal the deck knows: the ones it started and Claude sessions started by hand in a terminal (not agents in the Codex app, Orca, herdr or cmux, nor background Claude sessions). The processes it slowed are listed in `slowed.json` (pid and start time), so a start after a crash puts them back to full speed. Answers the guard as `cpu` in `GET /admin/v1/system`. `409` while the computer isn't busy or for an agent without a known terminal; `501` off macOS; `404` where there is no guard |
 | POST | `/admin/v1/cpu/full-speed/{id}` | – | Full speed: takes the agent out of background mode, every process on its terminal, for the rest of this busy spell (the guard picks it again only in a later one). Answers the guard as `cpu` in `GET /admin/v1/system`. `409` for an agent that isn't slowed; `404` where there is no guard |
 
-**Jobs and events.** Jobs come on `/admin/v1/events`, not on `/v1/events`: that stream also goes
-to paired devices on the network and to Deck Link boards, and nothing from the management API does.
-
-**Updates.** The service checks for a new release two minutes after it starts and then once a day,
-as `updates` says: `notify` downloads and checks it and waits for Install; `auto` also installs it;
-`off` never checks. Board firmware is never updated by itself.
-
-**No release key.** A build without `release.pub` still lists releases and the firmware catalog,
-but `flash`, device `update` and `update/apply` answer `409` and say so; nothing from the network is
-installed. A firmware file picked on this computer still installs (`devices/{id}/firmware-file`,
-`ports/{id}/firmware-file`): it is the owner's choice and never comes from the network. So does
-firmware built on this computer (`firmware/builds`, then `update` or `flash` with `"source":
-"local"`): the folder is filled only through the management API, so only from this computer; every
-install reads the build's files again and checks them against its manifest before anything goes to
-the board. No key is generated, kept or skipped for it: a build made here is never treated as a
-release.
-
-**Errors** are `{"error": "…"}` in plain words; a flash that can't reach the bootloader also sets
-`"bootHelp": true` (hold BOOT, press RST).
+**Errors** are `{"error": "…"}` in plain words.
 
 ## Demo mode
 

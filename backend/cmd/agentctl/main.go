@@ -32,7 +32,6 @@ import (
 	"github.com/brushknight/agents-deck/backend/internal/demo"
 	"github.com/brushknight/agents-deck/backend/internal/devices"
 	"github.com/brushknight/agents-deck/backend/internal/hats"
-	"github.com/brushknight/agents-deck/backend/internal/link"
 	"github.com/brushknight/agents-deck/backend/internal/model"
 	"github.com/brushknight/agents-deck/backend/internal/node"
 	"github.com/brushknight/agents-deck/backend/internal/paths"
@@ -90,44 +89,18 @@ const usage = `agentctl: runs and controls agents deck
   agentctl sim stop              remove all simulated agents
   agentctl web                   open the dashboard in the browser
   agentctl pair <name> [--scope view|act|admin] [--bundle FILE]
-                                 pair a device: a one-time code it trades for its own certificate,
-                                 or (--bundle) a key and certificate to copy to it over SSH
+                                 pair a phone: prints a QR code and a short one-time code to open
+                                 the deck in its browser; (--bundle) a key and certificate instead
   agentctl mcp token create <name> [--scope view|act|admin] | token list | token revoke <name>
                                  MCP tokens: let an agent (Claude Code) run the deck's agents
   agentctl mcp [--token T]       the MCP server over stdio, for an MCP client (token from
                                  AGENTSDECK_MCP_TOKEN); see docs/mcp.md
-  agentctl devices [revoke|approve|remove <name> | scope <name> <scope>]
-                                 paired devices and serial boards; cut one off, approve a board
-  agentctl link [ports | add <port> [--baud N] | rm <port>]
-                                 Deck Link boards: status (USB or Wi-Fi), find ports, register one
-  agentctl link wifi <board> --ssid NAME [--password PW] | --forget
-                                 give a board on USB its Wi-Fi network (asks for the password; never
-                                 stored on this computer); from then on it connects over Wi-Fi when not on USB
-  agentctl link pair <board>     a new Wi-Fi certificate for a board (it pairs again over USB)
-  agentctl link update <board> --image FILE --board B --version V
-                                 put an app image from this computer on a board on Wi-Fi (it goes back
-                                 to its old firmware if the new one doesn't reach the deck)
-  agentctl link sim [--id ID] [--fields tile,card,prompt,numbers] [--json]
-                                 be a board without hardware (type commands: answer, focus, …)
-  agentctl link check <port> [--baud N] [--seconds N]
-                                 test a board's firmware against a demo deck (stop the daemon's use: link rm)
-  agentctl flash <port> <image.bin> [--offset 0x0] [--probe]
-                                 write a firmware image to an ESP32-S3 board over USB
-  agentctl flash --board <board> [--version v] [--local] <port>
-                                 the service downloads, checks and writes the board's firmware
-                                 (--local: the build made on this computer)
-  agentctl ports [register|identify|forget <port>]
-                                 USB ports and what is on them (listed without opening them)
-  agentctl devices rename <name> <new name> | update <name> [--local]
-                                 a board's name in Settings; update its firmware (the newest, a
-                                 release's or one built on this computer)
-  agentctl devices reset [--yes]  start the deck's certificates over (a lost CA key): network
-                                 devices pair again, boards get new ones on USB
-  agentctl devices uplink <name> auto|wifi|ble
-                                 how a board reaches this computer when it can do several
-  agentctl bluetooth [scan | ls | add <name>]
-                                 boards over Bluetooth: find one nearby, add it with the code on its screen
-  agentctl system                what the service is doing (boards, new ports, updates)
+  agentctl devices [revoke|remove <name> | scope <name> <scope>]
+                                 paired phones and devices; cut one off
+  agentctl devices rename <name> <new name>
+                                 a device's name in Settings
+  agentctl devices reset [--yes]  start the deck's certificates over (a lost CA key): devices pair again
+  agentctl system                what the service is doing
   agentctl cpu [--top]           how much CPU the service and its helpers use, the whole machine
                                  and the CPU guard's limit; --top: who uses it (each agent with its
                                  biggest programs, the deck, other programs)
@@ -136,16 +109,8 @@ const usage = `agentctl: runs and controls agents deck
                                  (or for the time given); schedule: back to the schedule
   agentctl cpu schedule          the week's schedule for the CPU guard's limit
   agentctl settings [<key> <value>]
-                                 start-at-login, notifications, sound, restore, updates, network
+                                 start-at-login, notifications, sound, restore, network
   agentctl diagnostics           a report to send when something's wrong (no names or folders)
-  agentctl update [--check]      look for a new release, and install it
-  agentctl firmware ls           the boards and firmware in the latest release, and builds made here
-  agentctl firmware add <folder or files>
-                                 keep firmware built on this computer (the release script's
-                                 agents-deck-<board>-<version>.bin, .app.bin, .manifest.json): a board
-                                 that runs an older version installs it with one click
-  agentctl firmware rm <board> [<version>]
-                                 remove builds made on this computer
   agentctl serve [--demo [--fixture FILE]] [--log FILE]
                                  run the service (normally started at login, see install)
   agentctl install               start the service at login (launchd, systemd, Windows startup) and now
@@ -245,12 +210,6 @@ func main() {
 		err = mcpCmd(args)
 	case "devices":
 		err = devicesCmd(args)
-	case "bluetooth", "ble":
-		err = bluetoothCmd(args) // bluetooth.go
-	case "link":
-		err = linkCmd(args)
-	case "flash":
-		err = flashCmd(args)
 	case "install":
 		err = install()
 	case "uninstall":
@@ -261,18 +220,10 @@ func main() {
 		err = doctor(args)
 	case "machines", "machine":
 		err = machinesCmd(args)
-	case "release-key":
-		err = releaseKeyCmd(args)
-	case "update":
-		err = updateCmd(args)
-	case "firmware":
-		err = firmwareCmd(args)
 	case "system":
 		err = systemCmd(args)
 	case "settings":
 		err = settingsCmd(args)
-	case "ports":
-		err = portsCmd(args)
 	case "diagnostics":
 		err = diagnosticsCmd(args)
 	case "cpu":
@@ -972,133 +923,52 @@ func pair(args []string) error {
 }
 
 func devicesCmd(args []string) error {
-	if len(args) > 0 && (args[0] == "rename" || args[0] == "update") {
+	if len(args) > 0 && args[0] == "rename" {
 		return devicesAdminCmd(args) // admin_cli.go
 	}
 	if len(args) > 0 && args[0] == "reset" {
 		return devicesReset(args[1:]) // devices_reset.go
-	}
-	if len(args) > 0 && args[0] == "uplink" {
-		return devicesUplink(args) // bluetooth.go
 	}
 	if len(args) > 0 {
 		action := args[0]
 		switch {
 		case action == "scope" && len(args) == 3:
 			return call("POST", "/local/devices/"+args[1]+"/scope", map[string]string{"scope": args[2]}, nil)
-		case action == "auto-approve":
-			return devicesAutoApprove(args[1:])
-		case (action == "revoke" || action == "approve" || action == "remove") && len(args) == 2:
+		case (action == "revoke" || action == "remove") && len(args) == 2:
 			if err := call("POST", "/local/devices/"+args[1]+"/"+action, nil, nil); err != nil {
 				return err
 			}
-			fmt.Printf("%s: %s\n", args[1], map[string]string{"revoke": "revoked", "approve": "approved", "remove": "removed"}[action])
+			fmt.Printf("%s: %s\n", args[1], map[string]string{"revoke": "revoked", "remove": "removed"}[action])
 			return nil
 		}
-		return errors.New("usage: agentctl devices [revoke|approve|remove <name> | scope <name> view|act|admin | auto-approve usb on|off [--scope view|act] | reset [--yes]]")
+		return errors.New("usage: agentctl devices [revoke|remove <name> | scope <name> view|act|admin | rename <name> <new name> | reset [--yes]]")
 	}
 	var res struct {
-		Devices     []devices.Device
-		CA, URL     string
-		AutoApprove devices.AutoApprove
+		Devices []devices.Device
+		CA, URL string
 	}
 	if err := call("GET", "/local/devices", nil, &res); err != nil {
 		return err
 	}
-	fmt.Printf("listener %s · CA %s\n", res.URL, res.CA)
-	fmt.Println(autoApproveLine(res.AutoApprove))
-	fmt.Println()
+	fmt.Printf("listener %s · CA %s\n\n", res.URL, res.CA)
 	if len(res.Devices) == 0 {
-		fmt.Println("no devices yet: agentctl pair <name>")
+		fmt.Println("no devices yet: agentctl pair phone")
 		return nil
 	}
-	// How each board is connected right now (USB, Wi-Fi), from the daemon's Deck Link sessions.
-	var ls linkState
-	_ = call("GET", "/local/link", nil, &ls)
-	via := map[string][]string{}
-	defWifi := map[string]string{}
-	for _, b := range ls.Boards {
-		if b.DefaultWifi != "" {
-			defWifi[b.Board] = b.DefaultWifi
-		}
-		v := map[string]string{link.OverSerial: "usb", link.OverWifi: "wifi", link.OverBLE: "bluetooth"}[b.Transport]
-		if b.Transport == link.OverWifi && b.Net != nil && b.Net.IP != "" {
-			v += " " + b.Net.IP
-			if b.Net.RSSI != 0 {
-				v += fmt.Sprintf(" %d dBm", b.Net.RSSI)
-			}
-		}
-		if b.Net != nil && b.Net.BLE != "" && b.Net.BLE != "not supported" {
-			v += " (bluetooth " + b.Net.BLE
-			if b.Net.Uplink != "" {
-				v += ", uplink " + b.Net.Uplink
-			}
-			v += ")"
-		}
-		via[b.Board] = append(via[b.Board], v)
-	}
 	tw := tabwriter.NewWriter(os.Stdout, 0, 2, 2, ' ', 0)
-	fmt.Fprintln(tw, "NAME\tKIND\tSCOPE\tSTATE\tVIA\tLAST SEEN\tDETAIL")
+	fmt.Fprintln(tw, "NAME\tKIND\tSCOPE\tSTATE\tLAST SEEN")
 	for _, d := range res.Devices {
 		state := "active"
-		switch {
-		case d.Revoked:
+		if d.Revoked {
 			state = "revoked"
-		case d.Kind == devices.Serial && !d.Approved:
-			state = "waiting for approval"
 		}
 		seen := "never"
 		if !d.LastSeen.IsZero() {
 			seen = humanAgo(time.Since(d.LastSeen)) + " ago"
 		}
-		detail := ""
-		if d.Kind == devices.Serial {
-			detail = strings.TrimSpace(d.Type + " " + d.Firmware + " · " + d.BoardID)
-			if d.CertSerial != "" {
-				detail += " · Wi-Fi certificate"
-			}
-			if d.WifiOwn {
-				detail += " · its own Wi-Fi network"
-			}
-			if dw := defWifi[d.Name]; dw != "" {
-				detail += " · " + dw
-			}
-		}
-		on := strings.Join(via[d.Name], ", ")
-		if on == "" {
-			on = "-"
-		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", d.Name, d.Kind, d.Scope, state, on, seen, detail)
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", d.Name, d.Kind, d.Scope, state, seen)
 	}
 	return tw.Flush()
-}
-
-func autoApproveLine(a devices.AutoApprove) string {
-	if !a.USB {
-		return "boards plugged in over USB: wait for agentctl devices approve (auto-approve usb off)"
-	}
-	return "boards plugged in over USB: approved automatically, scope " + string(a.Scope) + " (agentctl devices auto-approve usb off)"
-}
-
-// devicesAutoApprove: agentctl devices auto-approve usb on|off [--scope view|act].
-func devicesAutoApprove(args []string) error {
-	usage := errors.New("usage: agentctl devices auto-approve usb on|off [--scope view|act]")
-	if len(args) < 2 || args[0] != "usb" || (args[1] != "on" && args[1] != "off") {
-		return usage
-	}
-	fs := flag.NewFlagSet("devices auto-approve", flag.ExitOnError)
-	scope := fs.String("scope", "", "the scope boards approved this way get: view or act (admin is given by hand)")
-	_ = fs.Parse(args[2:])
-	body := map[string]any{"usb": args[1] == "on"}
-	if *scope != "" {
-		body["scope"] = *scope
-	}
-	var res devices.AutoApprove
-	if err := call("POST", "/local/devices/auto-approve", body, &res); err != nil {
-		return err
-	}
-	fmt.Println(autoApproveLine(res))
-	return nil
 }
 
 func humanAgo(d time.Duration) string {
@@ -1127,12 +997,9 @@ func localHostName() string {
 
 type fileConfig struct {
 	daemon.Config
-	LocalAddr  string `json:"localAddr"`
-	DeviceAddr string `json:"deviceAddr"` // "" disables the network listener (paired devices)
-	Link       struct {
-		Ports []link.PortConfig `json:"ports"` // serial ports with Deck Link boards (agentctl link add)
-	} `json:"link"`
-	CPUGuard json.RawMessage `json:"cpuGuard"` // cpuguard.Setting, read with cpuguard.FromConfig
+	LocalAddr  string          `json:"localAddr"`
+	DeviceAddr string          `json:"deviceAddr"` // "" disables the network listener (paired devices)
+	CPUGuard   json.RawMessage `json:"cpuGuard"`   // cpuguard.Setting, read with cpuguard.FromConfig
 	// MachineName is this machine's name in a multi-node workspace (lowercase
 	// letters, digits and dashes); the host name when empty.
 	MachineName string `json:"machineName,omitempty"`
@@ -1290,13 +1157,6 @@ func serve(args []string) error {
 	st.Queued = srv.Queue.Agents
 	go srv.RunQueue(context.Background())
 	errc := make(chan error, 4)
-	// The default Wi-Fi network for boards plugged in over USB: its password in
-	// the OS secret store (the login Keychain on macOS), never in a file here.
-	var wifiStore pki.Keystore = pki.DefaultKeystore(paths.Data())
-	if *demoMode { // a demo never touches the real secret store
-		wifiStore = pki.FileKeystore{Dir: filepath.Join(paths.Data(), "keys")}
-	}
-	wifiDefault := &link.WifiDefault{Store: wifiStore}
 	adm := newAdmin(st, srv, self, *logFile)
 	adm.UsageEverySession = usageEverySession
 	// Each agent's project, by its folder.
@@ -1360,23 +1220,6 @@ func serve(args []string) error {
 		go slower.Run(machineCtx)
 		guard.Slowed, guard.SlowedByYou, st.Slow, adm.Slower = slower.Slowed, slower.SlowedByYou, slower.Use, slower
 	}
-	hub := &link.Hub{Wifi: wifiDefault, OnFirmware: adm.FirmwareChanged} // updates over Wi-Fi feed admin jobs
-	links := &link.Manager{Deck: link.ServerDeck{S: srv}, Hub: hub, Wifi: wifiDefault,
-		Ports: func() []link.PortConfig { return adm.LinkPorts(loadConfig().Link.Ports) }}
-	go links.Run(context.Background())
-	srv.LinkUpgrade = link.UpgradeHandler(link.ServerDeck{S: srv}, hub)
-	srv.LinkStatus = func() any {
-		return map[string]any{"ports": links.Status(), "boards": hub.Links(), "wifiDefault": wifiDefault.SSID()}
-	}
-	srv.LinkWifi = hub.SendWifi
-	srv.LinkWifiDefault = func(ssid, password string, forget bool) error {
-		if forget {
-			return wifiDefault.Clear()
-		}
-		return wifiDefault.Set(ssid, password)
-	}
-	srv.LinkWifiUseDefault = hub.SendDefault
-	srv.LinkFirmware, srv.LinkFirmwareStatus = hub.UpdateFromFile, func() any { return hub.Firmware() }
 	var deviceTLS *tls.Config
 	if cfg.DeviceAddr != "" {
 		ca, err := pki.LoadOrCreateCA(paths.CACert(), pki.DefaultKeystore(paths.Data()), strings.TrimSuffix(host, ".local"))
@@ -1390,11 +1233,9 @@ func serve(args []string) error {
 		}
 		_, port, _ := net.SplitHostPort(cfg.DeviceAddr)
 		srv.CA, srv.DeviceURL = ca, "https://"+host+":"+port
-		// Where a board on Wi-Fi finds the deck: the .local name, then the addresses.
+		// Where a phone finds the deck: the .local name, then the addresses.
 		srv.DeviceHosts = append([]string{host}, lanIPs()...)
 		srv.DevicePort, _ = strconv.Atoi(port)
-		srv.DeviceLink = link.DeviceUpgradeHandler(link.ServerDeck{S: srv}, hub)
-		srv.DeviceFirmware = link.FirmwareHandler(link.ServerDeck{S: srv}, hub) // images from the release catalog (wireAdmin)
 		srv.ServerFingerprint = pki.Fingerprint(cert.Certificate[0])
 		deviceTLS = srv.TLSConfig(cert)
 		// Multi-node: other machines join this one's workspace over the
@@ -1418,8 +1259,7 @@ func serve(args []string) error {
 		}
 	}
 
-	adm.Bluetooth = startBluetooth(srv, hub, *demoMode) // bluetooth.go
-	wireAdmin(adm, srv, hub, links, wifiDefault, deviceTLS != nil, *demoMode)
+	wireAdmin(adm, srv, deviceTLS != nil, *demoMode)
 
 	if lc != nil {
 		go func() { errc <- fmt.Errorf("unix socket: %w", server.ServeUnix(paths.Socket(), srv.UnixHandler(lc))) }()

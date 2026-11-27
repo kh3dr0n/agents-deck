@@ -83,7 +83,6 @@ func (a *Admin) Diagnose() Diagnostics {
 		}
 	}
 	models := map[string]int{}
-	pending := 0
 	for _, row := range a.deviceRows() {
 		if row.State == "revoked" {
 			continue
@@ -92,32 +91,8 @@ func (a *Admin) Diagnose() Diagnostics {
 		if row.Online {
 			d.Online++
 		}
-		if row.State == "waiting" {
-			pending++
-		}
-		m := "phone or panel"
-		if row.Kind == "serial" {
-			m = row.Model
-			if m == "" {
-				m = row.Type
-			}
-			if m == "" {
-				m = "board"
-			}
-			if row.Firmware != "" {
-				m += " firmware " + row.Firmware
-			}
-			if row.Connection != "" {
-				m += " (" + row.Connection + ")"
-			}
-		}
-		models[m]++
+		models[row.Kind]++
 	}
-	portCount := map[string]int{}
-	for _, p := range a.portRows() {
-		portCount[p.State]++
-	}
-	u := a.updaterState()
 
 	var b strings.Builder
 	fmt.Fprintf(&b, "agents deck diagnostics, %s\n", time.Now().UTC().Format(time.RFC3339))
@@ -125,32 +100,16 @@ func (a *Admin) Diagnose() Diagnostics {
 	fmt.Fprintf(&b, "platform:  %s, %s\n", a.Platform, runtime.Version())
 	fmt.Fprintf(&b, "up for:    %s\n", d.Uptime)
 	fmt.Fprintf(&b, "agents:    %d%s\n", d.Agents, counts(tools))
-	fmt.Fprintf(&b, "boards:    %d online of %d, %d waiting for approval\n", d.Online, d.Boards, pending)
+	fmt.Fprintf(&b, "devices:   %d seen lately of %d\n", d.Online, d.Boards)
 	for _, m := range sortedKeys(models) {
 		fmt.Fprintf(&b, "           %d × %s\n", models[m], m)
 	}
-	ports := strings.Trim(counts(portCount), " ()")
-	if ports == "" {
-		ports = "none"
-	}
-	fmt.Fprintf(&b, "ports:     %s\n", ports)
 	net := "off"
 	if a.NetworkOn {
 		net = "on"
 	}
 	fmt.Fprintf(&b, "network:   %s\n", net)
-	upd := u.State
-	if u.Version != "" {
-		upd += ", latest " + u.Version
-	}
-	if u.Error != "" {
-		upd += ", last check failed: " + red.clean(u.Error)
-	}
-	fmt.Fprintf(&b, "updates:   %s (mode %s, release key %s)\n", upd, a.updateMode(), yesNo(a.releaseKey()))
-	if cat, _ := a.cachedCatalog(); cat != nil {
-		fmt.Fprintf(&b, "firmware:  release %s, %d boards\n", cat.Version, len(cat.Boards))
-	}
-	// Everything above is versions, counts and board models; only the log
+	// Everything above is versions, counts and device kinds; only the log
 	// (and the error above) can hold names, so only they are redacted.
 	d.Log = a.logTail(red)
 	if len(d.Log) > 0 {
@@ -309,14 +268,6 @@ func (a *Admin) redactor() redactor {
 		for _, ac := range accounts.List() {
 			add(ac.Name)
 			add(ac.Dir)
-		}
-	}
-	if a.WifiSSID != nil {
-		add(a.WifiSSID())
-	}
-	for _, l := range a.linksNow() {
-		if l.Net != nil {
-			add(l.Net.SSID)
 		}
 	}
 	r := redactor{}
