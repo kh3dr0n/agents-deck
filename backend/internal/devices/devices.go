@@ -53,6 +53,7 @@ const (
 	Network = "network" // TLS with a client certificate (panel, phone)
 	Serial  = "serial"  // Deck Link over USB serial
 	Node    = "node"    // another machine of the workspace (multi-node): TLS with a client certificate, /node/v1 too
+	Browser = "browser" // a browser on the network (a phone): a token in a cookie, from a one-time code (browser.go)
 )
 
 // NodeJoinScope is the scope a machine gets when it joins. Grigorii: "all
@@ -74,6 +75,9 @@ type Device struct {
 	// and serial boards paired for Wi-Fi (Deck Link CertRequest).
 	CertSerial      string `json:"certSerial,omitempty"`
 	CertFingerprint string `json:"certFingerprint,omitempty"`
+	// TokenHash: browser devices, the SHA-256 (hex) of the token in their
+	// cookie. The token itself is never kept.
+	TokenHash string `json:"tokenHash,omitempty"`
 
 	// Serial boards: what they report in Hello, and whether you approved them.
 	BoardID  string `json:"boardId,omitempty"`  // stable id (MAC or USB serial number)
