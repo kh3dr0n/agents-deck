@@ -45,7 +45,33 @@ type deviceKey struct{}
 func (s *Server) DeviceHandler() http.Handler {
 	api := s.api()
 	return secureHeaders(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// The phone page's files (browser.go): to anyone, they hold no data.
+		if s.servePhoneStatic(w, r) {
+			return
+		}
 		d, ok := s.deviceOf(r)
+		if r.Method == http.MethodPost && r.URL.Path == "/v1/pair/browser" {
+			s.pairBrowser(w, r)
+			return
+		}
+		browser := false
+		if !ok && (r.TLS == nil || len(r.TLS.PeerCertificates) == 0) {
+			// No certificate: a paired browser's cookie (browser.go).
+			if d, ok = s.browserOf(r); ok {
+				browser = true
+			}
+		}
+		if browser {
+			p := r.URL.Path
+			if p == "/v1/link" || strings.HasPrefix(p, "/v1/firmware/") {
+				writeErr(w, http.StatusForbidden, "boards only")
+				return
+			}
+			if r.Method != http.MethodGet && r.Method != http.MethodHead && !sameOrigin(r) {
+				writeErr(w, http.StatusForbidden, "bad origin")
+				return
+			}
+		}
 		if !ok {
 			if r.Method == http.MethodPost && r.URL.Path == "/v1/pair" {
 				s.pair(w, r)
