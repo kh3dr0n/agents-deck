@@ -25,7 +25,7 @@ const browserCookie = "adeck_browser"
 // phoneFiles are the static files the network listener serves to anyone:
 // the phone page and what it imports. They hold no data.
 var phoneFiles = map[string]bool{
-	"/phone.html": true, "/phone.js": true, "/phone.css": true,
+	"/phone.html": true, "/phone.js": true, "/phone.css": true, "/settings.css": true,
 	"/deck-core.js": true, "/pets.js": true, "/pet-poses.js": true,
 }
 

@@ -4,6 +4,11 @@ A small phone app, built from the same Flutter package as the desk panel and the
 paired with the deck like any other network device (see [protocol.md](protocol.md#devices-and-security)).
 Until it exists, the dashboard is on the Mac only (`127.0.0.1`).
 
+**In this fork:** a phone's browser can show the deck today, without the app. Run `agentctl pair phone`
+on the Mac, open `https://<your-mac>.local:7341/` on the phone (accept the certificate warning once, or
+install the deck's `ca.pem` as a user CA), and type the code. The page shows what the boards show: the
+tiles, "Needs you", and an agent's card where you answer it. See [Browsers on the network](protocol.md#browsers-on-the-network-this-fork).
+
 ## The chicken-and-egg problem
 
 The phone has to trust the deck, and the deck has to trust the phone, before either has talked to
